@@ -16,3 +16,5 @@ public sealed class SqlServerRoutineTests(SqlServerFixture sqlServer) : RoutineC
 public sealed class SqlServerRowsTests(SqlServerFixture sqlServer) : RowsContractTests(sqlServer);
 
 public sealed class SqlServerAlterTableTests(SqlServerFixture sqlServer) : AlterTableContractTests(sqlServer);
+
+public sealed class SqlServerBatchTests(SqlServerFixture sqlServer) : BatchContractTests(sqlServer);

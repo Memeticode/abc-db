@@ -30,6 +30,7 @@ public sealed partial class PostgresSqlDbController : ISqlDbController, IAsyncDi
         CreateSchemaCommand c => RunAsync($"CREATE SCHEMA IF NOT EXISTS {Quote(c.Schema)}", cancellationToken),
         CreateTableCommand c => RunAsync(CreateTableSql(c.Table), cancellationToken),
         AlterTableCommand c => AlterTableAsync(c, cancellationToken),
+        BatchCommand c => ExecuteBatchAsync(c, cancellationToken),
         CreateOrReplaceViewCommand c => CreateOrReplaceViewAsync(c.View, cancellationToken),
         CreateOrReplaceProcedureCommand c => CreateOrReplaceProcedureAsync(
             c.Procedure.Name, c.Procedure.Parameters, c.Procedure.Definition, cancellationToken),
@@ -58,6 +59,8 @@ public sealed partial class PostgresSqlDbController : ISqlDbController, IAsyncDi
             GetFunctionQuery q => await GetFunctionAsync(q.Name, cancellationToken),
             GetViewDependenciesQuery q => await GetViewDependenciesAsync(q.View, cancellationToken),
             GetRowsQuery q => await GetRowsAsync(q, cancellationToken),
+            GetQueryColumnsQuery q => await GetQueryColumnsAsync(q.Sql, cancellationToken),
+            PreviewBatchQuery q => (await RunBatchAsync(q.Commands, commit: false, cancellationToken)).Preview,
             _ => throw new NotSupportedException(
                 $"The PostgreSQL engine does not support the query '{query.GetType().Name}'."),
         };
@@ -102,14 +105,11 @@ public sealed partial class PostgresSqlDbController : ISqlDbController, IAsyncDi
     private async Task CreateOrReplaceViewAsync(SqlView view, CancellationToken cancellationToken)
     {
         var name = Quote(view.Name);
-        try
+        // PostgreSQL only replaces a view in place when the existing columns keep their names,
+        // types, and order. Otherwise the view has to be dropped and created again.
+        var replace = $"CREATE OR REPLACE VIEW {name} AS {view.Definition}";
+        if (!await TryRunAsync(replace, InvalidTableDefinition, cancellationToken))
         {
-            await RunAsync($"CREATE OR REPLACE VIEW {name} AS {view.Definition}", cancellationToken);
-        }
-        catch (PostgresException e) when (e.SqlState == InvalidTableDefinition)
-        {
-            // PostgreSQL only replaces a view in place when the existing columns keep their names,
-            // types, and order. Otherwise the view has to be dropped and created again.
             await RunInTransactionAsync(
                 [$"DROP VIEW {name}", $"CREATE VIEW {name} AS {view.Definition}"], cancellationToken);
         }
@@ -160,13 +160,9 @@ public sealed partial class PostgresSqlDbController : ISqlDbController, IAsyncDi
             $"FUNCTION {name}({ParameterList(function.Parameters)}) RETURNS {returns} " +
             $"LANGUAGE sql AS {tag}{function.Definition}{tag}";
 
-        try
+        // PostgreSQL cannot change a function's return type in place.
+        if (!await TryRunAsync($"CREATE OR REPLACE {create}", InvalidFunctionDefinition, cancellationToken))
         {
-            await RunAsync($"CREATE OR REPLACE {create}", cancellationToken);
-        }
-        catch (PostgresException e) when (e.SqlState == InvalidFunctionDefinition)
-        {
-            // PostgreSQL cannot change a function's return type in place.
             await RunInTransactionAsync([$"DROP FUNCTION {name}", $"CREATE {create}"], cancellationToken);
         }
     }
@@ -519,12 +515,31 @@ public sealed partial class PostgresSqlDbController : ISqlDbController, IAsyncDi
 
     private async Task RunAsync(string sql, CancellationToken cancellationToken)
     {
+        if (_session.Value is { } session)
+        {
+            session.Statements.Add(sql);
+            await using var batched = new NpgsqlCommand(sql, session.Connection, session.Transaction);
+            await batched.ExecuteNonQueryAsync(cancellationToken);
+            return;
+        }
+
         await using var command = _dataSource.CreateCommand(sql);
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
     private async Task RunInTransactionAsync(IReadOnlyList<string> statements, CancellationToken cancellationToken)
     {
+        if (_session.Value is not null)
+        {
+            // A batch already runs in a transaction.
+            foreach (var sql in statements)
+            {
+                await RunAsync(sql, cancellationToken);
+            }
+
+            return;
+        }
+
         await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
         foreach (var sql in statements)
@@ -542,7 +557,10 @@ public sealed partial class PostgresSqlDbController : ISqlDbController, IAsyncDi
         CancellationToken cancellationToken,
         params (string Name, object Value)[] parameters)
     {
-        await using var command = _dataSource.CreateCommand(sql);
+        // Inside a batch, reads use the batch's transaction so they see its uncommitted changes.
+        await using var command = _session.Value is { } session
+            ? new NpgsqlCommand(sql, session.Connection, session.Transaction)
+            : _dataSource.CreateCommand(sql);
         foreach (var (name, value) in parameters)
         {
             command.Parameters.AddWithValue(name, value);

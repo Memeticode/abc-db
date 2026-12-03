@@ -42,6 +42,7 @@ public sealed partial class SqlServerSqlDbController : ISqlDbController
             cancellationToken),
         CreateTableCommand c => RunAsync(CreateTableSql(c.Table), cancellationToken),
         AlterTableCommand c => AlterTableAsync(c, cancellationToken),
+        BatchCommand c => ExecuteBatchAsync(c, cancellationToken),
         CreateOrReplaceViewCommand c => RunAsync(
             $"CREATE OR ALTER VIEW {Quote(c.View.Name)}{BodyStart}{c.View.Definition}", cancellationToken),
         CreateOrReplaceProcedureCommand c => CreateOrReplaceProcedureAsync(
@@ -71,6 +72,8 @@ public sealed partial class SqlServerSqlDbController : ISqlDbController
             GetFunctionQuery q => await GetFunctionAsync(q.Name, cancellationToken),
             GetViewDependenciesQuery q => await GetViewDependenciesAsync(q.View, cancellationToken),
             GetRowsQuery q => await GetRowsAsync(q, cancellationToken),
+            GetQueryColumnsQuery q => await GetQueryColumnsAsync(q.Sql, cancellationToken),
+            PreviewBatchQuery q => (await RunBatchAsync(q.Commands, commit: false, cancellationToken)).Preview,
             _ => throw new NotSupportedException(
                 $"The SQL Server engine does not support the query '{query.GetType().Name}'."),
         };
@@ -163,13 +166,9 @@ public sealed partial class SqlServerSqlDbController : ISqlDbController
             $"FUNCTION {name} ({ParameterList(function.Parameters)}) RETURNS {returns}" +
             $"{BodyStart}{open}{function.Definition.Trim()}{close}";
 
-        try
+        // SQL Server cannot turn a scalar function into a table function in place, or back.
+        if (!await TryRunAsync($"CREATE OR ALTER {create}", IncompatibleObjectType, cancellationToken))
         {
-            await RunAsync($"CREATE OR ALTER {create}", cancellationToken);
-        }
-        catch (SqlException e) when (e.Number == IncompatibleObjectType)
-        {
-            // SQL Server cannot turn a scalar function into a table function in place, or back.
             await RunInTransactionAsync([$"DROP FUNCTION {name}", $"CREATE {create}"], cancellationToken);
         }
     }
@@ -501,6 +500,14 @@ public sealed partial class SqlServerSqlDbController : ISqlDbController
 
     private async Task RunAsync(string sql, CancellationToken cancellationToken)
     {
+        if (_session.Value is { } session)
+        {
+            session.Statements.Add(sql);
+            await using var batched = new SqlCommand(sql, session.Connection, session.Transaction);
+            await batched.ExecuteNonQueryAsync(cancellationToken);
+            return;
+        }
+
         await using var connection = new SqlConnection(_connectionString);
         await connection.OpenAsync(cancellationToken);
         await using var command = new SqlCommand(sql, connection);
@@ -509,6 +516,17 @@ public sealed partial class SqlServerSqlDbController : ISqlDbController
 
     private async Task RunInTransactionAsync(IReadOnlyList<string> statements, CancellationToken cancellationToken)
     {
+        if (_session.Value is not null)
+        {
+            // A batch already runs in a transaction.
+            foreach (var sql in statements)
+            {
+                await RunAsync(sql, cancellationToken);
+            }
+
+            return;
+        }
+
         await using var connection = new SqlConnection(_connectionString);
         await connection.OpenAsync(cancellationToken);
         await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(cancellationToken);
@@ -527,9 +545,15 @@ public sealed partial class SqlServerSqlDbController : ISqlDbController
         CancellationToken cancellationToken,
         params (string Name, object Value)[] parameters)
     {
-        await using var connection = new SqlConnection(_connectionString);
-        await connection.OpenAsync(cancellationToken);
-        await using var command = new SqlCommand(sql, connection);
+        // Inside a batch, reads use the batch's transaction so they see its uncommitted changes.
+        var session = _session.Value;
+        await using var connection = session is null ? new SqlConnection(_connectionString) : null;
+        if (connection is not null)
+        {
+            await connection.OpenAsync(cancellationToken);
+        }
+
+        await using var command = new SqlCommand(sql, session?.Connection ?? connection, session?.Transaction);
         foreach (var (name, value) in parameters)
         {
             command.Parameters.AddWithValue($"@{name}", value);
