@@ -14,3 +14,5 @@ public sealed class SqlServerViewTests(SqlServerFixture sqlServer) : ViewContrac
 public sealed class SqlServerRoutineTests(SqlServerFixture sqlServer) : RoutineContractTests(sqlServer);
 
 public sealed class SqlServerRowsTests(SqlServerFixture sqlServer) : RowsContractTests(sqlServer);
+
+public sealed class SqlServerAlterTableTests(SqlServerFixture sqlServer) : AlterTableContractTests(sqlServer);

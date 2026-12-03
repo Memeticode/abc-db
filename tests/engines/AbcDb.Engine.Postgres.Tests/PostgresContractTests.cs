@@ -14,3 +14,5 @@ public sealed class PostgresViewTests(PostgresFixture postgres) : ViewContractTe
 public sealed class PostgresRoutineTests(PostgresFixture postgres) : RoutineContractTests(postgres);
 
 public sealed class PostgresRowsTests(PostgresFixture postgres) : RowsContractTests(postgres);
+
+public sealed class PostgresAlterTableTests(PostgresFixture postgres) : AlterTableContractTests(postgres);

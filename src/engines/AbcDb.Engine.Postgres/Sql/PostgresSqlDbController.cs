@@ -29,6 +29,7 @@ public sealed partial class PostgresSqlDbController : ISqlDbController, IAsyncDi
         null => throw new ArgumentNullException(nameof(command)),
         CreateSchemaCommand c => RunAsync($"CREATE SCHEMA IF NOT EXISTS {Quote(c.Schema)}", cancellationToken),
         CreateTableCommand c => RunAsync(CreateTableSql(c.Table), cancellationToken),
+        AlterTableCommand c => AlterTableAsync(c, cancellationToken),
         CreateOrReplaceViewCommand c => CreateOrReplaceViewAsync(c.View, cancellationToken),
         CreateOrReplaceProcedureCommand c => CreateOrReplaceProcedureAsync(
             c.Procedure.Name, c.Procedure.Parameters, c.Procedure.Definition, cancellationToken),
@@ -168,6 +169,52 @@ public sealed partial class PostgresSqlDbController : ISqlDbController, IAsyncDi
             // PostgreSQL cannot change a function's return type in place.
             await RunInTransactionAsync([$"DROP FUNCTION {name}", $"CREATE {create}"], cancellationToken);
         }
+    }
+
+    private async Task AlterTableAsync(AlterTableCommand command, CancellationToken cancellationToken)
+    {
+        if (command.AddColumns.Count == 0 && command.DropColumns.Count == 0)
+        {
+            return;
+        }
+
+        var label = $"{command.Table.Schema}.{command.Table.Name}";
+        var table = await GetTableAsync(command.Table, cancellationToken)
+            ?? throw new InvalidOperationException($"Cannot alter table {label} because it does not exist.");
+        var existing = table.Columns.Select(column => column.Name).ToHashSet();
+
+        var repeated = command.AddColumns
+            .Where(column => existing.Contains(column.Name))
+            .Concat(command.AddColumns.GroupBy(column => column.Name).Where(group => group.Count() > 1).Select(group => group.First()))
+            .ToList();
+        if (repeated.Count > 0)
+        {
+            throw new InvalidOperationException(
+                $"Cannot add columns to {label} that it already has or that are listed twice: " +
+                $"{string.Join(", ", repeated.Select(column => column.Name.Name))}.");
+        }
+
+        var missing = command.DropColumns.Where(column => !existing.Contains(column)).ToList();
+        if (missing.Count > 0)
+        {
+            throw new InvalidOperationException(
+                $"Cannot drop columns that {label} does not have: " +
+                $"{string.Join(", ", missing.Select(column => column.Name))}.");
+        }
+
+        var keys = command.DropColumns.Where(table.KeyColumns.Contains).ToList();
+        if (keys.Count > 0)
+        {
+            throw new InvalidOperationException(
+                $"Cannot drop key columns of {label}: {string.Join(", ", keys.Select(column => column.Name))}.");
+        }
+
+        // An added column always allows null: the rows already there have no value for it.
+        // One statement, so every change is applied or none is.
+        var changes = command.AddColumns
+            .Select(column => $"ADD COLUMN {Quote(column.Name)} {TypeName(column.DataKind)}")
+            .Concat(command.DropColumns.Distinct().Select(column => $"DROP COLUMN {Quote(column)}"));
+        await RunAsync($"ALTER TABLE {Quote(command.Table)} {string.Join(", ", changes)}", cancellationToken);
     }
 
     // Queries

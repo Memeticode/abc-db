@@ -41,6 +41,7 @@ public sealed partial class SqlServerSqlDbController : ISqlDbController
             $"IF SCHEMA_ID(N'{Unquoted(c.Schema)}') IS NULL EXEC(N'CREATE SCHEMA {Quote(c.Schema)}')",
             cancellationToken),
         CreateTableCommand c => RunAsync(CreateTableSql(c.Table), cancellationToken),
+        AlterTableCommand c => AlterTableAsync(c, cancellationToken),
         CreateOrReplaceViewCommand c => RunAsync(
             $"CREATE OR ALTER VIEW {Quote(c.View.Name)}{BodyStart}{c.View.Definition}", cancellationToken),
         CreateOrReplaceProcedureCommand c => CreateOrReplaceProcedureAsync(
@@ -171,6 +172,63 @@ public sealed partial class SqlServerSqlDbController : ISqlDbController
             // SQL Server cannot turn a scalar function into a table function in place, or back.
             await RunInTransactionAsync([$"DROP FUNCTION {name}", $"CREATE {create}"], cancellationToken);
         }
+    }
+
+    private async Task AlterTableAsync(AlterTableCommand command, CancellationToken cancellationToken)
+    {
+        if (command.AddColumns.Count == 0 && command.DropColumns.Count == 0)
+        {
+            return;
+        }
+
+        var label = $"{command.Table.Schema}.{command.Table.Name}";
+        var table = await GetTableAsync(command.Table, cancellationToken)
+            ?? throw new InvalidOperationException($"Cannot alter table {label} because it does not exist.");
+        var existing = table.Columns.Select(column => column.Name).ToHashSet();
+
+        var repeated = command.AddColumns
+            .Where(column => existing.Contains(column.Name))
+            .Concat(command.AddColumns.GroupBy(column => column.Name).Where(group => group.Count() > 1).Select(group => group.First()))
+            .ToList();
+        if (repeated.Count > 0)
+        {
+            throw new InvalidOperationException(
+                $"Cannot add columns to {label} that it already has or that are listed twice: " +
+                $"{string.Join(", ", repeated.Select(column => column.Name.Name))}.");
+        }
+
+        var missing = command.DropColumns.Where(column => !existing.Contains(column)).ToList();
+        if (missing.Count > 0)
+        {
+            throw new InvalidOperationException(
+                $"Cannot drop columns that {label} does not have: " +
+                $"{string.Join(", ", missing.Select(column => column.Name))}.");
+        }
+
+        var keys = command.DropColumns.Where(table.KeyColumns.Contains).ToList();
+        if (keys.Count > 0)
+        {
+            throw new InvalidOperationException(
+                $"Cannot drop key columns of {label}: {string.Join(", ", keys.Select(column => column.Name))}.");
+        }
+
+        // An added column always allows null: the rows already there have no value for it.
+        // SQL Server needs one statement to add and another to drop, so both run in one transaction.
+        var name = Quote(command.Table);
+        var statements = new List<string>();
+        if (command.AddColumns.Count > 0)
+        {
+            var added = command.AddColumns.Select(column => $"{Quote(column.Name)} {TypeName(column.DataKind)} NULL");
+            statements.Add($"ALTER TABLE {name} ADD {string.Join(", ", added)}");
+        }
+
+        if (command.DropColumns.Count > 0)
+        {
+            var dropped = command.DropColumns.Distinct().Select(Quote);
+            statements.Add($"ALTER TABLE {name} DROP COLUMN {string.Join(", ", dropped)}");
+        }
+
+        await RunInTransactionAsync(statements, cancellationToken);
     }
 
     // Queries
