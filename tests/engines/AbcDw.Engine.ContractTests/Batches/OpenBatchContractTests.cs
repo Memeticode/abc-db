@@ -182,4 +182,48 @@ public abstract class OpenBatchContractTests(SqlEngineFixture engine) : SqlContr
         Assert.Equal(3, beyond.TotalRowCount);
         Assert.Empty(beyond.Rows);
     }
+
+    [Fact]
+    public async Task OpenBatchDoesNotHoldUpWorkOnOtherTables()
+    {
+        var target = await CreateOrdersAsync();
+        var otherTarget = await CreateOrdersAsync();
+        var other = await CreateOrdersAsync();
+        SqlForeignKey ForeignKeyTo(SqlObjectName table) => new()
+        {
+            Name = Unique("fk"),
+            Columns = [new("order_id")],
+            ReferencedTable = table,
+            ReferencedColumns = [new("order_id")],
+        };
+        SqlIndex Index() => new() { Name = Unique("ix"), KeyColumns = [new SqlSort(new("amount"))] };
+
+        // The batch creates a table with an index and a foreign key and leaves them uncommitted.
+        await using var batch = await Controller.BeginBatchAsync();
+        var mine = new SqlObjectName("warehouse", Unique("orders"));
+        await batch.ExecuteAsync(new CreateTableCommand(new SqlTable
+        {
+            Name = mine,
+            Columns = OrdersTable(mine).Columns,
+            KeyColumns = [new("order_id")],
+            Indexes = [Index()],
+            ForeignKeys = [ForeignKeyTo(target)],
+        }));
+
+        // Reading and changing a table the batch has not touched goes ahead without waiting.
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        Assert.NotNull(await Controller.QueryAsync(new GetTableQuery(other), timeout.Token));
+        await Controller.ExecuteAsync(new CreateIndexCommand(other, Index()), timeout.Token);
+        await Controller.ExecuteAsync(new CreateForeignKeyCommand(other, ForeignKeyTo(otherTarget)), timeout.Token);
+        await Controller.ExecuteAsync(
+            new AlterTableCommand(other) { DropColumns = [new("customer")] }, timeout.Token);
+        var preview = await Controller.QueryAsync(
+            new PreviewBatchQuery([new CreateIndexCommand(other, Index())]), timeout.Token);
+        Assert.True(preview.WouldSucceed, preview.Failure?.Reason);
+        Assert.Empty(
+            await Controller.QueryAsync(new GetReferencingForeignKeysQuery(other), timeout.Token));
+
+        await batch.CommitAsync();
+        Assert.True(await Controller.QueryAsync(new ObjectExistsQuery(mine, SqlObjectKind.Table)));
+    }
 }

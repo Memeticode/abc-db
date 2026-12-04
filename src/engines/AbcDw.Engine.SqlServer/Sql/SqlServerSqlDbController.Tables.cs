@@ -50,6 +50,7 @@ public sealed partial class SqlServerSqlDbController
             JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
             JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
             WHERE i.is_primary_key = 1 AND s.name = @schema AND o.name = @name
+              AND i.object_id = OBJECT_ID(QUOTENAME(@schema) + N'.' + QUOTENAME(@name))
             ORDER BY ic.key_ordinal
             """,
             reader => new SqlColumnName(reader.GetString(0)),
@@ -76,6 +77,7 @@ public sealed partial class SqlServerSqlDbController
             JOIN sys.objects o ON o.object_id = c.object_id
             JOIN sys.schemas s ON s.schema_id = o.schema_id
             WHERE s.name = @schema AND o.name = @name AND o.type IN ({InTypes(types)})
+              AND c.object_id = OBJECT_ID(QUOTENAME(@schema) + N'.' + QUOTENAME(@name))
             ORDER BY c.column_id
             """,
             reader => new SqlCatalogColumn(reader.GetString(0), reader.GetString(1), reader.GetBoolean(2)),

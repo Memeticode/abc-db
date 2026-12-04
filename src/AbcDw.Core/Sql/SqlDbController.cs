@@ -52,6 +52,9 @@ public abstract partial class SqlDbController : ISqlDbController
             SchemaExistsQuery q => await SchemaExistsAsync(q.Schema, cancellationToken),
             ObjectExistsQuery q => await ObjectExistsAsync(q.Name, q.Kind, cancellationToken),
             GetTableQuery q => await GetTableAsync(q.Name, cancellationToken),
+            GetTablesQuery q => (await GetTableNamesAsync(q.Schema, cancellationToken))
+                .OrderBy(name => name.Name, StringComparer.Ordinal)
+                .ToArray(),
             GetIndexQuery q => (await GetIndexesAsync(q.Table, cancellationToken))
                 .FirstOrDefault(index => index.Name == q.Index),
             GetForeignKeyQuery q => (await GetForeignKeysAsync(q.Table, cancellationToken))
@@ -83,6 +86,25 @@ public abstract partial class SqlDbController : ISqlDbController
     protected string Quote(SqlObjectName name) => $"{Quote(name.Schema)}.{Quote(name.Name)}";
 
     protected string Quote(SqlColumnName name) => Quote(name.Name);
+
+    /// <summary>
+    /// The expression for the moment it is evaluated, as a <see cref="SqlDataKind.DateTimeOffset"/> value.
+    /// </summary>
+    protected abstract string CurrentTimestampSql { get; }
+
+    public ISqlDialect Dialect => field ??= new EngineDialect(this);
+
+    /// <summary>Hands out the engine's own quoting and expressions to code outside the engine.</summary>
+    private sealed class EngineDialect(SqlDbController controller) : ISqlDialect
+    {
+        public string Quote(string identifier) => controller.Quote(identifier);
+
+        public string Quote(SqlObjectName name) => controller.Quote(name);
+
+        public string Quote(SqlColumnName name) => controller.Quote(name);
+
+        public string CurrentTimestamp => controller.CurrentTimestampSql;
+    }
 
     /// <summary>The name as it appears in messages.</summary>
     protected static string Label(SqlObjectName name) => $"{name.Schema}.{name.Name}";
@@ -167,11 +189,42 @@ public abstract partial class SqlDbController : ISqlDbController
     /// <param name="map">Turns the current row of the reader into a value.</param>
     /// <param name="cancellationToken">Cancels the read.</param>
     /// <param name="parameters">The statement's parameters, by name without the prefix.</param>
+    /// <remarks>
+    /// The database can stop a read to break a deadlock with a change that another connection
+    /// is making to the system catalog. Outside a batch the read holds nothing that would be
+    /// lost, so it is tried again. Inside a batch the database has undone the batch, and the
+    /// error is passed on.
+    /// </remarks>
     protected async Task<List<T>> ReadAsync<T>(
         string sql,
         Func<DbDataReader, T> map,
         CancellationToken cancellationToken,
         params (string Name, object Value)[] parameters)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return await ReadOnceAsync(sql, map, parameters, cancellationToken);
+            }
+            catch (Exception e) when (_session.Value is null && attempt < MaxReadAttempts && IsDeadlock(e))
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(50 * attempt), cancellationToken);
+            }
+        }
+    }
+
+    /// <summary>How often a catalog read is tried before a deadlock is passed on.</summary>
+    private const int MaxReadAttempts = 4;
+
+    /// <summary>Whether an exception is the database stopping a statement to break a deadlock.</summary>
+    protected abstract bool IsDeadlock(Exception exception);
+
+    private async Task<List<T>> ReadOnceAsync<T>(
+        string sql,
+        Func<DbDataReader, T> map,
+        (string Name, object Value)[] parameters,
+        CancellationToken cancellationToken)
     {
         // Inside a batch, reads use the batch's transaction so they see its uncommitted changes.
         var session = _session.Value;

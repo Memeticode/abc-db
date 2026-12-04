@@ -36,6 +36,8 @@ public sealed partial class SqlServerSqlDbController : SqlDbController
 
     protected override string Quote(string identifier) => SqlServerSql.Quote(identifier);
 
+    protected override string CurrentTimestampSql => "(SYSUTCDATETIME() AT TIME ZONE 'UTC')";
+
     /// <summary>Checks the identifier and returns it without brackets, for use inside a string literal.</summary>
     private string Unquoted(string identifier) => Quote(identifier)[1..^1];
 
@@ -91,6 +93,9 @@ public sealed partial class SqlServerSqlDbController : SqlDbController
         ((SqlTransaction)transaction).Rollback(savepoint);
         return Task.CompletedTask;
     }
+
+    // Error 1205: the statement was chosen as the victim of a deadlock.
+    protected override bool IsDeadlock(Exception exception) => exception is SqlException { Number: 1205 };
 
     /// <summary>The SQL for a list of object type codes. The codes are constants in this class, never input.</summary>
     private static string InTypes(string[] types) => string.Join(", ", types.Select(type => $"'{type}'"));

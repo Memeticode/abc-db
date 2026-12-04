@@ -25,6 +25,10 @@ public sealed partial class PostgresSqlDbController : SqlDbController, IAsyncDis
 
     protected override string Quote(string identifier) => PostgresSql.Quote(identifier);
 
+    // now() is the time the transaction started, so it would give every change in a
+    // transaction the same time.
+    protected override string CurrentTimestampSql => "clock_timestamp()";
+
     protected override async Task<DbConnection> OpenConnectionAsync(CancellationToken cancellationToken) =>
         await _dataSource.OpenConnectionAsync(cancellationToken);
 
@@ -62,6 +66,8 @@ public sealed partial class PostgresSqlDbController : SqlDbController, IAsyncDis
 
     protected override Task ReleaseAsync(DbTransaction transaction, string savepoint, CancellationToken cancellationToken) =>
         transaction.ReleaseAsync(savepoint, cancellationToken);
+
+    protected override bool IsDeadlock(Exception exception) => IsError(exception, PostgresErrorCodes.DeadlockDetected);
 
     /// <summary>Whether an exception is PostgreSQL reporting the error with the given code.</summary>
     private static bool IsError(Exception exception, string sqlState) =>

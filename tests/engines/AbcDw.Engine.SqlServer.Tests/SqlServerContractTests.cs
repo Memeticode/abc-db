@@ -34,3 +34,7 @@ public sealed class SqlServerAlterTableTests(SqlServerFixture sqlServer) : Alter
 public sealed class SqlServerBatchTests(SqlServerFixture sqlServer) : BatchContractTests(sqlServer);
 
 public sealed class SqlServerOpenBatchTests(SqlServerFixture sqlServer) : OpenBatchContractTests(sqlServer);
+
+public sealed class SqlServerDialectTests(SqlServerFixture sqlServer) : DialectContractTests(sqlServer);
+
+public sealed class SqlServerReferenceDataTests(SqlServerFixture sqlServer) : ReferenceDataContractTests(sqlServer);

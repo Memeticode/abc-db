@@ -24,6 +24,7 @@ public sealed class PostgresFixture : SqlEngineFixture
         _controller = new PostgresSqlDbController(_container.GetConnectionString());
         await _controller.ExecuteAsync(new CreateSchemaCommand("transform"));
         await _controller.ExecuteAsync(new CreateSchemaCommand("warehouse"));
+        await _controller.ExecuteAsync(new CreateSchemaCommand(ReferenceData.Schema));
     }
 
     public override async ValueTask DisposeAsync()

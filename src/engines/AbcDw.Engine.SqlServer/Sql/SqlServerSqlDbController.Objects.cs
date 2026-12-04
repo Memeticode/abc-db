@@ -24,6 +24,18 @@ public sealed partial class SqlServerSqlDbController
     protected override Task DropObjectAsync(SqlObjectName name, SqlObjectKind kind, CancellationToken cancellationToken) =>
         RunAsync($"DROP {KindKeyword(kind)} IF EXISTS {Quote(name)}", cancellationToken);
 
+    protected override Task<List<SqlObjectName>> GetTableNamesAsync(string schema, CancellationToken cancellationToken) =>
+        ReadAsync(
+            """
+            SELECT s.name, t.name
+            FROM sys.tables t
+            JOIN sys.schemas s ON s.schema_id = t.schema_id
+            WHERE s.name = @schema AND t.is_ms_shipped = 0
+            """,
+            reader => new SqlObjectName(reader.GetString(0), reader.GetString(1)),
+            cancellationToken,
+            ("schema", schema));
+
     protected override Task<bool> ObjectExistsAsync(
         SqlObjectName name, SqlObjectKind kind, CancellationToken cancellationToken) =>
         ObjectExistsAsync(name, TypesOf(kind), cancellationToken);

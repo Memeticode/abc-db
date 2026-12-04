@@ -38,6 +38,19 @@ public sealed partial class PostgresSqlDbController
         }
     }
 
+    protected override Task<List<SqlObjectName>> GetTableNamesAsync(string schema, CancellationToken cancellationToken) =>
+        ReadAsync(
+            """
+            SELECT n.nspname::text, c.relname::text
+            FROM pg_class c
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = @schema AND c.relkind::text = ANY (@kinds)
+            """,
+            reader => new SqlObjectName(reader.GetString(0), reader.GetString(1)),
+            cancellationToken,
+            ("schema", schema),
+            ("kinds", TableKinds));
+
     protected override async Task<bool> ObjectExistsAsync(
         SqlObjectName name, SqlObjectKind kind, CancellationToken cancellationToken)
     {

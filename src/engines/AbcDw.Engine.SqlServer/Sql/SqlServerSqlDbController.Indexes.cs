@@ -35,6 +35,7 @@ public sealed partial class SqlServerSqlDbController
             JOIN sys.objects o ON o.object_id = c.object_id
             JOIN sys.schemas s ON s.schema_id = o.schema_id
             WHERE s.name = @schema AND o.name = @name AND o.type = 'U' AND c.max_length = -1
+              AND c.object_id = OBJECT_ID(QUOTENAME(@schema) + N'.' + QUOTENAME(@name))
               AND TYPE_NAME(c.system_type_id) IN ('nvarchar', 'varchar', 'varbinary')
             """,
             reader => (Name: reader.GetString(0), Type: reader.GetString(1), IsNullable: reader.GetBoolean(2)),
@@ -79,7 +80,7 @@ public sealed partial class SqlServerSqlDbController
             JOIN sys.schemas s ON s.schema_id = o.schema_id
             JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
             JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
-            WHERE s.name = @schema AND o.name = @name AND o.type = 'U'
+            WHERE s.name = @schema AND o.name = @name AND o.type = 'U' AND i.object_id = OBJECT_ID(QUOTENAME(@schema) + N'.' + QUOTENAME(@name))
               AND i.type = 2 AND i.is_primary_key = 0 AND i.is_unique_constraint = 0
               AND i.has_filter = 0 AND i.is_hypothetical = 0
             ORDER BY i.index_id, ic.is_included_column, ic.key_ordinal, ic.index_column_id
@@ -110,14 +111,19 @@ public sealed partial class SqlServerSqlDbController
 
     // SQL Server only wants an index's name to be new to its table. The rest of the schema is
     // checked so that it refuses the names PostgreSQL refuses.
+    //
+    // SQL Server cannot find an index by name without reading every index in the database,
+    // and would wait for any that another connection has created and not yet committed. So
+    // the indexes are read without waiting, which also counts a name that such a connection
+    // is about to take or to give up.
     protected override async Task<bool> IndexNameIsTakenAsync(
         string schema, string index, CancellationToken cancellationToken)
     {
         var rows = await ReadAsync(
             """
             SELECT 1
-            FROM sys.indexes i
-            JOIN sys.objects o ON o.object_id = i.object_id
+            FROM sys.indexes i WITH (NOLOCK)
+            JOIN sys.objects o WITH (NOLOCK) ON o.object_id = i.object_id
             JOIN sys.schemas s ON s.schema_id = o.schema_id
             WHERE s.name = @schema AND i.name = @index
             UNION ALL
@@ -143,6 +149,7 @@ public sealed partial class SqlServerSqlDbController
             JOIN sys.objects o ON o.object_id = i.object_id
             JOIN sys.schemas s ON s.schema_id = o.schema_id
             WHERE s.name = @schema AND o.name = @name AND o.type = 'U' AND i.name = @index
+              AND i.object_id = OBJECT_ID(QUOTENAME(@schema) + N'.' + QUOTENAME(@name))
             """,
             reader => reader.GetInt32(0),
             cancellationToken,

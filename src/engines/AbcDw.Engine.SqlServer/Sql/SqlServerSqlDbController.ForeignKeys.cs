@@ -17,34 +17,43 @@ public sealed partial class SqlServerSqlDbController
         // Left out here: foreign keys that do anything on delete but refuse or cascade, that do
         // anything at all on update, are disabled, or were added without checking the rows
         // already there. Delete action 0 is NO ACTION and 1 is CASCADE.
+        //
+        // The query starts from the foreign key columns, which SQL Server finds by table, and
+        // the rows are put in order here. Started from sys.foreign_keys, or asked to sort, SQL
+        // Server reads every foreign key in the database, and then waits for any that another
+        // connection has created and not yet committed.
         var columns = await ReadAsync(
             """
             SELECT fk.name, rs.name, ro.name, c.name, rc.name,
-                   CAST(CASE WHEN fk.delete_referential_action = 1 THEN 1 ELSE 0 END AS bit)
-            FROM sys.foreign_keys fk
-            JOIN sys.objects o ON o.object_id = fk.parent_object_id
-            JOIN sys.schemas s ON s.schema_id = o.schema_id
-            JOIN sys.objects ro ON ro.object_id = fk.referenced_object_id
+                   CAST(CASE WHEN fk.delete_referential_action = 1 THEN 1 ELSE 0 END AS bit),
+                   fkc.constraint_object_id, fkc.constraint_column_id
+            FROM sys.foreign_key_columns fkc
+            JOIN sys.foreign_keys fk ON fk.object_id = fkc.constraint_object_id
+            JOIN sys.objects ro ON ro.object_id = fkc.referenced_object_id
             JOIN sys.schemas rs ON rs.schema_id = ro.schema_id
-            JOIN sys.foreign_key_columns fkc ON fkc.constraint_object_id = fk.object_id
             JOIN sys.columns c ON c.object_id = fkc.parent_object_id AND c.column_id = fkc.parent_column_id
             JOIN sys.columns rc ON rc.object_id = fkc.referenced_object_id AND rc.column_id = fkc.referenced_column_id
-            WHERE s.name = @schema AND o.name = @name
+            WHERE fkc.parent_object_id = OBJECT_ID(QUOTENAME(@schema) + N'.' + QUOTENAME(@name))
               AND fk.delete_referential_action IN (0, 1) AND fk.update_referential_action = 0
               AND fk.is_disabled = 0 AND fk.is_not_trusted = 0
-            ORDER BY fk.object_id, fkc.constraint_column_id
             """,
-            reader => new CatalogForeignKeyColumn(
-                reader.GetString(0),
-                new SqlObjectName(reader.GetString(1), reader.GetString(2)),
-                reader.GetString(3),
-                reader.GetString(4),
-                reader.GetBoolean(5)),
+            reader => (
+                Column: new CatalogForeignKeyColumn(
+                    reader.GetString(0),
+                    new SqlObjectName(reader.GetString(1), reader.GetString(2)),
+                    reader.GetString(3),
+                    reader.GetString(4),
+                    reader.GetBoolean(5)),
+                ForeignKeyId: reader.GetInt32(6),
+                Position: reader.GetInt32(7)),
             cancellationToken,
             ("schema", name.Schema),
             ("name", name.Name));
 
         return columns
+            .OrderBy(row => row.ForeignKeyId)
+            .ThenBy(row => row.Position)
+            .Select(row => row.Column)
             .GroupBy(column => column.ForeignKey)
             .Select(foreignKey => new SqlForeignKey
             {
@@ -83,10 +92,10 @@ public sealed partial class SqlServerSqlDbController
         var rows = await ReadAsync(
             """
             SELECT 1
-            FROM sys.foreign_keys fk
-            JOIN sys.objects o ON o.object_id = fk.parent_object_id
-            JOIN sys.schemas s ON s.schema_id = o.schema_id
-            WHERE s.name = @schema AND o.name = @name AND fk.name = @foreign_key
+            FROM sys.foreign_key_columns fkc
+            JOIN sys.foreign_keys fk ON fk.object_id = fkc.constraint_object_id
+            WHERE fkc.parent_object_id = OBJECT_ID(QUOTENAME(@schema) + N'.' + QUOTENAME(@name))
+              AND fk.name = @foreign_key
             """,
             reader => reader.GetInt32(0),
             cancellationToken,
@@ -102,12 +111,10 @@ public sealed partial class SqlServerSqlDbController
         return ReadAsync(
             """
             SELECT DISTINCT s.name, o.name
-            FROM sys.foreign_keys fk
-            JOIN sys.objects o ON o.object_id = fk.parent_object_id
+            FROM sys.foreign_key_columns fkc
+            JOIN sys.objects o ON o.object_id = fkc.parent_object_id
             JOIN sys.schemas s ON s.schema_id = o.schema_id
-            JOIN sys.objects ro ON ro.object_id = fk.referenced_object_id
-            JOIN sys.schemas rs ON rs.schema_id = ro.schema_id
-            WHERE rs.name = @schema AND ro.name = @name
+            WHERE fkc.referenced_object_id = OBJECT_ID(QUOTENAME(@schema) + N'.' + QUOTENAME(@name))
             """,
             reader => new SqlObjectName(reader.GetString(0), reader.GetString(1)),
             cancellationToken,

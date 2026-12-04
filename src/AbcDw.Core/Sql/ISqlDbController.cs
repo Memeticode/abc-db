@@ -13,6 +13,9 @@ namespace AbcDw;
 /// </remarks>
 public interface ISqlDbController
 {
+    /// <summary>The pieces of SQL text that are particular to this controller's database engine.</summary>
+    ISqlDialect Dialect { get; }
+
     /// <summary>Applies a change to the database.</summary>
     /// <exception cref="System.NotSupportedException">The engine does not support this command.</exception>
     Task ExecuteAsync(ISqlCommand command, CancellationToken cancellationToken = default);

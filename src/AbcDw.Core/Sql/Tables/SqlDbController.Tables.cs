@@ -38,6 +38,9 @@ public abstract partial class SqlDbController
     protected abstract IReadOnlyList<string> AlterTableSql(
         SqlObjectName table, IReadOnlyList<SqlColumn> addColumns, IReadOnlyList<SqlColumnName> dropColumns);
 
+    /// <summary>The tables of a schema, in any order. Empty when the schema does not exist.</summary>
+    protected abstract Task<List<SqlObjectName>> GetTableNamesAsync(string schema, CancellationToken cancellationToken);
+
     /// <summary>The columns of a table in table order. Empty when the table does not exist.</summary>
     protected abstract Task<List<SqlColumn>> GetTableColumnsAsync(
         SqlObjectName table, CancellationToken cancellationToken);

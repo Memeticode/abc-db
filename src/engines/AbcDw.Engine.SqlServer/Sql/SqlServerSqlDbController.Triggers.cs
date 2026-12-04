@@ -36,6 +36,7 @@ public sealed partial class SqlServerSqlDbController
             JOIN sys.schemas ps ON ps.schema_id = po.schema_id
             JOIN sys.trigger_events te ON te.object_id = t.object_id
             WHERE s.name = @schema AND o.name = @name AND t.parent_class = 1
+              AND t.object_id = OBJECT_ID(QUOTENAME(@schema) + N'.' + QUOTENAME(@name))
             """,
             reader => (
                 Table: new SqlObjectName(reader.GetString(0), reader.GetString(1)),

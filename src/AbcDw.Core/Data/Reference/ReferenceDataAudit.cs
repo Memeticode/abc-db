@@ -1,0 +1,59 @@
+#nullable enable
+
+namespace AbcDw;
+
+/// <summary>
+/// The shape of a reference's audit table, which records every change to the reference's rows.
+/// </summary>
+/// <remarks>
+/// <para>
+/// Each change to a row adds one row to the audit table. It starts with the four columns named
+/// here, followed by a copy of every column of the reference, holding the row as it was after
+/// the change, or as it was just before it was removed.
+/// </para>
+/// <para>
+/// The audit table always has the same columns as the reference: a column added to or dropped
+/// from the reference is added to or dropped from the audit table, along with what it held.
+/// </para>
+/// </remarks>
+public static class ReferenceDataAudit
+{
+    /// <summary>What the names of the audit table's own columns start with. No reference column can.</summary>
+    public const string ColumnPrefix = "__audit_";
+
+    /// <summary>
+    /// The kind of change: <see cref="Created"/>, <see cref="Updated"/>, <see cref="Deleted"/>,
+    /// or <see cref="Undeleted"/>.
+    /// </summary>
+    public static readonly SqlColumnName EventColumn = new("__audit_event");
+
+    /// <summary>When the change was made.</summary>
+    public static readonly SqlColumnName EventAtColumn = new("__audit_event_at");
+
+    /// <summary>Who made the change. Not filled in yet.</summary>
+    public static readonly SqlColumnName EventByColumn = new("__audit_event_by");
+
+    /// <summary>A comment on the change. Not filled in yet.</summary>
+    public static readonly SqlColumnName EventCommentColumn = new("__audit_event_comment");
+
+    /// <summary>A row was added whose key the reference never held before.</summary>
+    public const string Created = "created";
+
+    /// <summary>A row was changed. A row whose key was changed counts as removed and added.</summary>
+    public const string Updated = "updated";
+
+    /// <summary>A row was removed.</summary>
+    public const string Deleted = "deleted";
+
+    /// <summary>A row was added whose key the reference held before.</summary>
+    public const string Undeleted = "undeleted";
+
+    /// <summary>The audit table's own columns, in table order.</summary>
+    internal static IReadOnlyList<SqlColumn> Columns { get; } =
+    [
+        new SqlColumn { Name = EventColumn, DataKind = SqlDataKind.String, IsNullable = false },
+        new SqlColumn { Name = EventAtColumn, DataKind = SqlDataKind.DateTimeOffset, IsNullable = false },
+        new SqlColumn { Name = EventByColumn, DataKind = SqlDataKind.String },
+        new SqlColumn { Name = EventCommentColumn, DataKind = SqlDataKind.String },
+    ];
+}

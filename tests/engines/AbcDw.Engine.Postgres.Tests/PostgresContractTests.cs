@@ -34,3 +34,7 @@ public sealed class PostgresAlterTableTests(PostgresFixture postgres) : AlterTab
 public sealed class PostgresBatchTests(PostgresFixture postgres) : BatchContractTests(postgres);
 
 public sealed class PostgresOpenBatchTests(PostgresFixture postgres) : OpenBatchContractTests(postgres);
+
+public sealed class PostgresDialectTests(PostgresFixture postgres) : DialectContractTests(postgres);
+
+public sealed class PostgresReferenceDataTests(PostgresFixture postgres) : ReferenceDataContractTests(postgres);

@@ -27,6 +27,29 @@ public abstract class TableContractTests(SqlEngineFixture engine) : SqlContractT
     }
 
     [Fact]
+    public async Task TablesOfASchemaAreListedInNameOrderWithoutItsViews()
+    {
+        var second = new SqlObjectName("warehouse", Unique("listed_b"));
+        var first = new SqlObjectName("warehouse", Unique("listed_a"));
+        var elsewhere = new SqlObjectName("transform", Unique("listed_c"));
+        var view = new SqlObjectName("warehouse", Unique("listed_v"));
+        await Controller.ExecuteAsync(new CreateTableCommand(OrdersTable(second)));
+        await Controller.ExecuteAsync(new CreateTableCommand(OrdersTable(first)));
+        await Controller.ExecuteAsync(new CreateTableCommand(OrdersTable(elsewhere)));
+        await Controller.ExecuteAsync(new CreateOrReplaceViewCommand(
+            new SqlView { Name = view, Definition = $"SELECT order_id FROM {first.Schema}.{first.Name}" }));
+
+        var tables = await Controller.QueryAsync(new GetTablesQuery("warehouse"));
+
+        Assert.Contains(first, tables);
+        Assert.Contains(second, tables);
+        Assert.DoesNotContain(elsewhere, tables);
+        Assert.DoesNotContain(view, tables);
+        Assert.Equal(tables.OrderBy(table => table.Name, StringComparer.Ordinal), tables);
+        Assert.Empty(await Controller.QueryAsync(new GetTablesQuery(Unique("no_schema"))));
+    }
+
+    [Fact]
     public async Task TableCanBeKeyedOnTextAndOtherColumnsTogether()
     {
         var name = new SqlObjectName("warehouse", Unique("order_lines"));
