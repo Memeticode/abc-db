@@ -5,7 +5,8 @@ namespace AbcDw.Engine.ContractTests;
 /// <summary>
 /// What an engine's test project supplies so the contract tests can run against that engine:
 /// a running database with the <c>transform</c> and <c>warehouse</c> schemas, the controller
-/// under test, and the few setup steps that cannot be written in engine-neutral SQL.
+/// under test, and the few setup steps that cannot be written in engine-neutral SQL. Rows
+/// are set up through the controller's own row commands.
 /// </summary>
 public abstract class SqlEngineFixture : IAsyncLifetime
 {
@@ -17,20 +18,24 @@ public abstract class SqlEngineFixture : IAsyncLifetime
     public abstract ValueTask DisposeAsync();
 
     /// <summary>
-    /// Inserts rows into an existing table directly, without going through the controller.
+    /// Adds rows to an existing table in one statement, with an <see cref="InsertRowsCommand"/>.
     /// Each value is null or the .NET type listed on <see cref="SqlRowSet"/> for its column.
     /// </summary>
-    public abstract Task InsertRowsAsync(
-        SqlObjectName table, IReadOnlyList<string> columns, params object?[][] rows);
+    public Task InsertRowsAsync(SqlObjectName table, IReadOnlyList<string> columns, params object?[][] rows) =>
+        Controller.ExecuteAsync(new InsertRowsCommand(
+            table, columns.Select(column => new SqlColumnName(column)).ToArray(), rows));
 
     /// <summary>
-    /// Sets a text column to one value in every row of a table directly, in one statement,
-    /// without going through the controller.
+    /// Sets a text column to one value in every row of a table in one statement, with an
+    /// <see cref="UpdateRowsCommand"/>.
     /// </summary>
-    public abstract Task SetColumnAsync(SqlObjectName table, string column, string value);
+    public Task SetColumnAsync(SqlObjectName table, string column, string value) =>
+        Controller.ExecuteAsync(
+            new UpdateRowsCommand(table, [new SqlColumnValue(new SqlColumnName(column), value)]) { AllRows = true });
 
-    /// <summary>Deletes every row of a table directly, without going through the controller.</summary>
-    public abstract Task DeleteRowsAsync(SqlObjectName table);
+    /// <summary>Deletes every row of a table, with a <see cref="DeleteRowsCommand"/>.</summary>
+    public Task DeleteRowsAsync(SqlObjectName table) =>
+        Controller.ExecuteAsync(new DeleteRowsCommand(table) { AllRows = true });
 
     /// <summary>
     /// Creates a table with an <c>id</c> column (<see cref="SqlDataKind.Int64"/>) and an

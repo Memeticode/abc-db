@@ -18,6 +18,12 @@ public static class SqlCommandDescriptions
             $"Create foreign key {c.ForeignKey.Name} from table {Name(c.Table)} to table " +
             Name(c.ForeignKey.ReferencedTable),
         DropForeignKeyCommand c => $"Drop foreign key {c.ForeignKey} from table {Name(c.Table)} if it exists",
+        InsertRowsCommand c => $"Insert {Rows(c.Rows.Count)} into table {Name(c.Table)}",
+        UpsertRowsCommand c => $"Insert or update {Rows(c.Rows.Count)} in table {Name(c.Table)}, matched on its key",
+        UpdateRowsCommand c =>
+            $"Update {string.Join(", ", c.Values.Select(value => value.Column.Name))} in " +
+            $"{Target(c.Filters)} of table {Name(c.Table)}",
+        DeleteRowsCommand c => $"Delete {Target(c.Filters)} of table {Name(c.Table)}",
         CreateOrReplaceViewCommand c => $"Create or replace view {Name(c.View.Name)}",
         CreateOrReplaceProcedureCommand c => $"Create or replace procedure {Name(c.Procedure.Name)}",
         CreateOrReplaceFunctionCommand c => $"Create or replace function {Name(c.Function.Name)}",
@@ -32,6 +38,12 @@ public static class SqlCommandDescriptions
     };
 
     private static string Name(SqlObjectName name) => $"{name.Schema}.{name.Name}";
+
+    private static string Rows(int count) => count == 1 ? "1 row" : $"{count} rows";
+
+    private static string Target(IReadOnlyList<SqlFilter> filters) => filters.Count == 0
+        ? "every row"
+        : $"the rows filtered on {string.Join(", ", filters.Select(filter => filter.Column.Name).Distinct())}";
 
     private static string Events(SqlTriggerEvents events) => string.Join(
         ", ", SqlTriggerRules.Split(events).Select(single => single.ToString().ToLowerInvariant()));

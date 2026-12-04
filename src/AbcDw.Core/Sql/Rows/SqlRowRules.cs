@@ -3,8 +3,9 @@ using System.Globalization;
 namespace AbcDw;
 
 /// <summary>
-/// The rules every database engine applies to filters and sorts in a <see cref="GetRowsQuery"/>,
-/// so a query is accepted or rejected the same way whichever engine runs it.
+/// The rules every database engine applies to the filters and sorts of a <see cref="GetRowsQuery"/>
+/// and to the values and filters of the commands that add, change, and remove rows, so each is
+/// accepted or rejected the same way whichever engine runs it.
 /// </summary>
 public static class SqlRowRules
 {
@@ -66,7 +67,195 @@ public static class SqlRowRules
         }
     }
 
-    private static object ConvertValue(object value, SqlColumn column)
+    /// <summary>
+    /// Checks that a value can be stored in a column and returns it converted to the .NET type
+    /// listed on <see cref="SqlRowSet"/> for the column's data kind.
+    /// </summary>
+    /// <exception cref="ArgumentException">
+    /// The value is null and the column does not allow null, or the value has the wrong type
+    /// or does not fit.
+    /// </exception>
+    public static object? CheckValue(object? value, SqlColumn column)
+    {
+        if (value is null)
+        {
+            return column.IsNullable
+                ? null
+                : throw new ArgumentException($"Column '{column.Name.Name}' does not allow null.");
+        }
+
+        return ConvertValue(value, column, forStorage: true);
+    }
+
+    /// <summary>
+    /// Checks the rows of an <see cref="InsertRowsCommand"/> against the table and returns them
+    /// with every value converted as <see cref="CheckValue"/> does.
+    /// </summary>
+    /// <param name="table">The table to add rows to, with its columns as they are in the database.</param>
+    /// <param name="columns">The columns that values are given for.</param>
+    /// <param name="rows">The rows to add.</param>
+    /// <exception cref="ArgumentException">
+    /// No column is named, a column is named twice or is not in the table, a column that does
+    /// not allow null is left out, there are no rows or more than
+    /// <see cref="InsertRowsCommand.MaxRows"/>, a row has the wrong number of values, or a
+    /// value cannot be stored in its column.
+    /// </exception>
+    public static IReadOnlyList<IReadOnlyList<object?>> CheckInsert(
+        SqlTable table, IReadOnlyList<SqlColumnName> columns, IReadOnlyList<IReadOnlyList<object?>> rows)
+    {
+        var label = Label(table);
+        var targets = ResolveColumns(table, columns);
+
+        var missing = table.Columns
+            .Where(column => !column.IsNullable && !columns.Contains(column.Name))
+            .Select(column => column.Name.Name)
+            .ToList();
+        if (missing.Count > 0)
+        {
+            throw new ArgumentException(
+                $"Rows for {label} need a value for every column that does not allow null: {string.Join(", ", missing)}.");
+        }
+
+        if (rows.Count is 0 or > InsertRowsCommand.MaxRows)
+        {
+            throw new ArgumentException(
+                $"{rows.Count} rows were given for {label}. One command takes from 1 to {InsertRowsCommand.MaxRows} rows.");
+        }
+
+        var converted = new List<IReadOnlyList<object?>>(rows.Count);
+        for (var i = 0; i < rows.Count; i++)
+        {
+            var row = rows[i] ?? throw new ArgumentException($"Row {i + 1} for {label} is missing.");
+            if (row.Count != targets.Count)
+            {
+                throw new ArgumentException(
+                    $"Row {i + 1} for {label} has {row.Count} values, but {targets.Count} columns were named.");
+            }
+
+            converted.Add(row.Select((value, index) => CheckValue(value, targets[index])).ToArray());
+        }
+
+        return converted;
+    }
+
+    /// <summary>
+    /// Checks the rows of an <see cref="UpsertRowsCommand"/> against the table and returns them
+    /// with every value converted as <see cref="CheckValue"/> does.
+    /// </summary>
+    /// <exception cref="ArgumentException">
+    /// The table has no key, a key column is not named, two rows have the same key, or the
+    /// rows break a rule that <see cref="CheckInsert"/> checks.
+    /// </exception>
+    public static IReadOnlyList<IReadOnlyList<object?>> CheckUpsert(
+        SqlTable table, IReadOnlyList<SqlColumnName> columns, IReadOnlyList<IReadOnlyList<object?>> rows)
+    {
+        var label = Label(table);
+        if (table.KeyColumns.Count == 0)
+        {
+            throw new ArgumentException(
+                $"Rows cannot be matched to the rows of {label} because the table has no key.");
+        }
+
+        var converted = CheckInsert(table, columns, rows);
+
+        // CheckInsert has made sure every key column is named, because a key column never allows null.
+        var keyPositions = table.KeyColumns.Select(key => columns.ToList().IndexOf(key)).ToArray();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        for (var i = 0; i < converted.Count; i++)
+        {
+            var key = string.Join("\u001f", keyPositions.Select(position => KeyText(converted[i][position]!)));
+            if (!seen.Add(key))
+            {
+                throw new ArgumentException($"Row {i + 1} for {label} has the same key as an earlier row.");
+            }
+        }
+
+        return converted;
+    }
+
+    /// <summary>
+    /// Checks the values of an <see cref="UpdateRowsCommand"/> against the table and returns
+    /// them converted as <see cref="CheckValue"/> does.
+    /// </summary>
+    /// <exception cref="ArgumentException">
+    /// No value is given, a column is set twice or is not in the table, or a value cannot be
+    /// stored in its column.
+    /// </exception>
+    public static IReadOnlyList<SqlColumnValue> CheckUpdate(SqlTable table, IReadOnlyList<SqlColumnValue> values)
+    {
+        var targets = ResolveColumns(table, values.Select(value => value.Column).ToArray());
+        return values
+            .Select((value, index) => new SqlColumnValue(value.Column, CheckValue(value.Value, targets[index])))
+            .ToArray();
+    }
+
+    /// <summary>
+    /// Checks which rows an <see cref="UpdateRowsCommand"/> or <see cref="DeleteRowsCommand"/> is aimed at.
+    /// </summary>
+    /// <exception cref="ArgumentException">
+    /// There are no filters and all rows were not asked for, there are filters and all rows
+    /// were asked for, or the expected row count is negative.
+    /// </exception>
+    public static void CheckTarget(IReadOnlyList<SqlFilter> filters, bool allRows, int? expectedRowCount)
+    {
+        if (filters.Count == 0 && !allRows)
+        {
+            throw new ArgumentException(
+                "The command has no filters, so it would apply to every row. Add a filter, or ask for all rows outright.");
+        }
+
+        if (filters.Count > 0 && allRows)
+        {
+            throw new ArgumentException("The command asks for all rows but also has filters. Use one or the other.");
+        }
+
+        if (expectedRowCount < 0)
+        {
+            throw new ArgumentException($"The expected row count cannot be negative, but it is {expectedRowCount}.");
+        }
+    }
+
+    private static string Label(SqlTable table) => $"{table.Name.Schema}.{table.Name.Name}";
+
+    /// <summary>Finds each named column in the table, refusing an empty list, repeats, and unknown names.</summary>
+    private static List<SqlColumn> ResolveColumns(SqlTable table, IReadOnlyList<SqlColumnName> names)
+    {
+        var label = Label(table);
+        if (names.Count == 0)
+        {
+            throw new ArgumentException($"No columns of {label} were named.");
+        }
+
+        var byName = table.Columns.ToDictionary(column => column.Name);
+        var seen = new HashSet<SqlColumnName>();
+        var columns = new List<SqlColumn>(names.Count);
+        foreach (var name in names)
+        {
+            if (!byName.TryGetValue(name, out var column))
+            {
+                throw new ArgumentException($"{label} has no column named '{name.Name}'.");
+            }
+
+            if (!seen.Add(name))
+            {
+                throw new ArgumentException($"Column '{name.Name}' of {label} is named more than once.");
+            }
+
+            columns.Add(column);
+        }
+
+        return columns;
+    }
+
+    /// <summary>Text that is the same for two key values exactly when the values are the same.</summary>
+    private static string KeyText(object value) => value switch
+    {
+        byte[] bytes => Convert.ToHexString(bytes),
+        IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture),
+        _ => value.ToString() ?? "",
+    };
+
+    private static object ConvertValue(object value, SqlColumn column, bool forStorage = false)
     {
         try
         {
@@ -87,6 +276,9 @@ public static class SqlRowRules
                 SqlDataKind.DateTime when value is DateTime dateTime =>
                     DateTime.SpecifyKind(dateTime, DateTimeKind.Unspecified),
                 SqlDataKind.DateTimeOffset when value is DateTimeOffset instant => instant.ToUniversalTime(),
+                // Binary and JSON values can be stored but not compared, so a filter never gets here with one.
+                SqlDataKind.Binary when forStorage => value as byte[],
+                SqlDataKind.JSON when forStorage => value as string,
                 _ => null,
             };
 
@@ -98,13 +290,13 @@ public static class SqlRowRules
         catch (Exception e) when (e is OverflowException or InvalidCastException)
         {
             throw new ArgumentException(
-                $"The filter value {value} does not fit column '{column.Name.Name}', " +
+                $"The value {value} does not fit column '{column.Name.Name}', " +
                 $"which holds {column.DataKind} values.",
                 e);
         }
 
         throw new ArgumentException(
-            $"A filter value of type {value.GetType().Name} cannot be compared to column " +
+            $"A value of type {value.GetType().Name} cannot be {(forStorage ? "stored in" : "compared to")} column " +
             $"'{column.Name.Name}', which holds {column.DataKind} values.");
     }
 

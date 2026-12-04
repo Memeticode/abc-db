@@ -25,6 +25,8 @@ public sealed class PostgresRoutineTests(PostgresFixture postgres) : RoutineCont
 
 public sealed class PostgresRowsTests(PostgresFixture postgres) : RowsContractTests(postgres);
 
+public sealed class PostgresRowCommandTests(PostgresFixture postgres) : RowCommandContractTests(postgres);
+
 public sealed class PostgresAlterTableTests(PostgresFixture postgres) : AlterTableContractTests(postgres);
 
 public sealed class PostgresBatchTests(PostgresFixture postgres) : BatchContractTests(postgres);
