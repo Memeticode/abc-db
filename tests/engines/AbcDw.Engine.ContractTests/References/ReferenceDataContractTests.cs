@@ -9,7 +9,7 @@ namespace AbcDw.Engine.ContractTests;
 public abstract class ReferenceDataContractTests(SqlEngineFixture engine) : SqlContractTests(engine)
 {
     private static readonly string[] AuditColumns =
-        ["__audit_event", "__audit_event_at", "__audit_event_by", "__audit_event_comment"];
+        ["__audit_event_id", "__audit_event", "__audit_event_at", "__audit_event_by", "__audit_event_comment"];
 
     private static readonly SqlColumnName[] CodeAndLabel = [new("code"), new("label")];
 
@@ -82,11 +82,12 @@ public abstract class ReferenceDataContractTests(SqlEngineFixture engine) : SqlC
         Assert.Equal(
             new[]
             {
-                SqlDataKind.String, SqlDataKind.DateTimeOffset, SqlDataKind.String, SqlDataKind.String,
+                SqlDataKind.Int64, SqlDataKind.String, SqlDataKind.DateTimeOffset, SqlDataKind.String, SqlDataKind.String,
                 SqlDataKind.String, SqlDataKind.String, SqlDataKind.Int32, SqlDataKind.JSON, SqlDataKind.Date,
             },
             DataKinds(audit.Columns));
-        Assert.Empty(audit.KeyColumns);
+        Assert.Equal(new[] { new SqlColumnName("__audit_event_id") }, audit.KeyColumns);
+        Assert.True(audit.Columns[0].IsGenerated);
         Assert.Empty((await Controller.QueryAsync(new GetRowsQuery(countries.AuditTable, 10))).Rows);
     }
 
@@ -216,11 +217,13 @@ public abstract class ReferenceDataContractTests(SqlEngineFixture engine) : SqlC
         // The time is filled in, and who and why are left empty for now.
         var history = await References.GetRowHistoryAsync(countries.Id, [new SqlColumnValue(new("code"), "NO")]);
         Assert.Equal(4, history.TotalRowCount);
-        var times = history.Rows.Select(row => (DateTimeOffset)row[1]!).ToArray();
+        var ids = history.Rows.Select(row => (long)row[0]!).ToArray();
+        Assert.Equal(ids.Distinct().Order(), ids);
+        var times = history.Rows.Select(row => (DateTimeOffset)row[2]!).ToArray();
         Assert.All(times, time => Assert.InRange(time, before, DateTimeOffset.UtcNow.AddMinutes(5)));
         Assert.Equal(times.Order(), times);
-        Assert.All(history.Rows, row => Assert.Null(row[2]));
         Assert.All(history.Rows, row => Assert.Null(row[3]));
+        Assert.All(history.Rows, row => Assert.Null(row[4]));
     }
 
     [Fact]
@@ -235,12 +238,12 @@ public abstract class ReferenceDataContractTests(SqlEngineFixture engine) : SqlC
         var history = await References.GetRowHistoryAsync(countries.Id, [new SqlColumnValue(new("code"), "NO")]);
 
         var row = Assert.Single(history.Rows);
-        Assert.Equal("created", row[0]);
-        Assert.Equal("NO", row[4]);
-        Assert.Equal("Norway", row[5]);
-        Assert.Equal(7, row[6]);
-        Assert.Contains("Oslo", (string)row[7]!);
-        Assert.Equal(new DateOnly(1905, 6, 7), row[8]);
+        Assert.Equal("created", row[1]);
+        Assert.Equal("NO", row[5]);
+        Assert.Equal("Norway", row[6]);
+        Assert.Equal(7, row[7]);
+        Assert.Contains("Oslo", (string)row[8]!);
+        Assert.Equal(new DateOnly(1905, 6, 7), row[9]);
     }
 
     [Fact]
@@ -344,7 +347,7 @@ public abstract class ReferenceDataContractTests(SqlEngineFixture engine) : SqlC
         Assert.Equal("continent", audit!.Columns[^1].Name.Name);
         var history = await References.GetRowHistoryAsync(countries.Id, [new SqlColumnValue(new("code"), "NO")]);
         Assert.Equal(new object?[] { null, "Europe" }, history.Rows.Select(row => row[^1]).ToArray());
-        Assert.Equal(new object?[] { "created", "updated" }, history.Rows.Select(row => row[0]).ToArray());
+        Assert.Equal(new object?[] { "created", "updated" }, history.Rows.Select(row => row[1]).ToArray());
     }
 
     [Fact]
@@ -412,8 +415,8 @@ public abstract class ReferenceDataContractTests(SqlEngineFixture engine) : SqlC
         var north = await References.GetRowHistoryAsync(
             prices.Id, [new SqlColumnValue(new("product"), 1L), new SqlColumnValue(new("region"), "north")]);
 
-        Assert.Equal(new object?[] { "created", "updated" }, south.Rows.Select(row => row[0]).ToArray());
+        Assert.Equal(new object?[] { "created", "updated" }, south.Rows.Select(row => row[1]).ToArray());
         Assert.Equal(new object?[] { 12m, 13m }, south.Rows.Select(row => row[^1]).ToArray());
-        Assert.Equal(new object?[] { "created" }, north.Rows.Select(row => row[0]).ToArray());
+        Assert.Equal(new object?[] { "created" }, north.Rows.Select(row => row[1]).ToArray());
     }
 }

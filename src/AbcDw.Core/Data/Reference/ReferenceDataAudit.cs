@@ -7,9 +7,15 @@ namespace AbcDw;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Each change to a row adds one row to the audit table. It starts with the four columns named
+/// Each change to a row adds one row to the audit table. It starts with the five columns named
 /// here, followed by a copy of every column of the reference, holding the row as it was after
 /// the change, or as it was just before it was removed.
+/// </para>
+/// <para>
+/// The changes are numbered in the order they were made, so the audit table can be read as a
+/// stream: a reader that remembers the last <see cref="EventIdColumn"/> it saw asks for the
+/// changes after it. The numbers go up but can have gaps, and a change made by a long-running
+/// batch can be committed after a change with a larger number.
 /// </para>
 /// <para>
 /// The audit table always has the same columns as the reference: a column added to or dropped
@@ -20,6 +26,12 @@ public static class ReferenceDataAudit
 {
     /// <summary>What the names of the audit table's own columns start with. No reference column can.</summary>
     public const string ColumnPrefix = "__audit_";
+
+    /// <summary>
+    /// The number of the change, filled in by the database. A later change has a larger
+    /// number. It is the audit table's key.
+    /// </summary>
+    public static readonly SqlColumnName EventIdColumn = new("__audit_event_id");
 
     /// <summary>
     /// The kind of change: <see cref="Created"/>, <see cref="Updated"/>, <see cref="Deleted"/>,
@@ -51,6 +63,7 @@ public static class ReferenceDataAudit
     /// <summary>The audit table's own columns, in table order.</summary>
     internal static IReadOnlyList<SqlColumn> Columns { get; } =
     [
+        new SqlColumn { Name = EventIdColumn, DataKind = SqlDataKind.Int64, IsNullable = false, IsGenerated = true },
         new SqlColumn { Name = EventColumn, DataKind = SqlDataKind.String, IsNullable = false },
         new SqlColumn { Name = EventAtColumn, DataKind = SqlDataKind.DateTimeOffset, IsNullable = false },
         new SqlColumn { Name = EventByColumn, DataKind = SqlDataKind.String },

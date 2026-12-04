@@ -31,6 +31,8 @@ public sealed class PostgresRowCommandTests(PostgresFixture postgres) : RowComma
 
 public sealed class PostgresAlterTableTests(PostgresFixture postgres) : AlterTableContractTests(postgres);
 
+public sealed class PostgresGeneratedColumnTests(PostgresFixture postgres) : GeneratedColumnContractTests(postgres);
+
 public sealed class PostgresBatchTests(PostgresFixture postgres) : BatchContractTests(postgres);
 
 public sealed class PostgresOpenBatchTests(PostgresFixture postgres) : OpenBatchContractTests(postgres);

@@ -12,7 +12,7 @@ public sealed partial class SqlServerSqlDbController
     // a key, an index's key, or a foreign key gets the largest indexable size.
     protected override string ColumnSql(SqlColumn column, bool isKey, bool isIndexed) =>
         $"{Quote(column.Name)} {TypeName(column.DataKind, isIndexed)} " +
-        (column.IsNullable && !isKey ? "NULL" : "NOT NULL");
+        (column.IsGenerated ? "IDENTITY(1, 1) NOT NULL" : column.IsNullable && !isKey ? "NULL" : "NOT NULL");
 
     protected override IReadOnlyList<string> AlterTableSql(
         SqlObjectName table, IReadOnlyList<SqlColumn> addColumns, IReadOnlyList<SqlColumnName> dropColumns)
@@ -70,9 +70,11 @@ public sealed partial class SqlServerSqlDbController
         SqlObjectName name, string[] types, CancellationToken cancellationToken)
     {
         // TYPE_NAME of the system type resolves alias types such as sysname to their base type.
+        // A view's column also says it is an identity when the table column behind it is one.
         return ReadAsync(
             $"""
-            SELECT c.name, TYPE_NAME(c.system_type_id), c.is_nullable
+            SELECT c.name, TYPE_NAME(c.system_type_id), c.is_nullable,
+                   CAST(CASE WHEN o.type = 'U' THEN c.is_identity ELSE 0 END AS bit)
             FROM sys.columns c
             JOIN sys.objects o ON o.object_id = c.object_id
             JOIN sys.schemas s ON s.schema_id = o.schema_id
@@ -80,7 +82,8 @@ public sealed partial class SqlServerSqlDbController
               AND c.object_id = OBJECT_ID(QUOTENAME(@schema) + N'.' + QUOTENAME(@name))
             ORDER BY c.column_id
             """,
-            reader => new SqlCatalogColumn(reader.GetString(0), reader.GetString(1), reader.GetBoolean(2)),
+            reader => new SqlCatalogColumn(
+                reader.GetString(0), reader.GetString(1), reader.GetBoolean(2), reader.GetBoolean(3)),
             cancellationToken,
             ("schema", name.Schema),
             ("name", name.Name));

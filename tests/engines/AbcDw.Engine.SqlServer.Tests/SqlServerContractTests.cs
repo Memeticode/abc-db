@@ -31,6 +31,8 @@ public sealed class SqlServerRowCommandTests(SqlServerFixture sqlServer) : RowCo
 
 public sealed class SqlServerAlterTableTests(SqlServerFixture sqlServer) : AlterTableContractTests(sqlServer);
 
+public sealed class SqlServerGeneratedColumnTests(SqlServerFixture sqlServer) : GeneratedColumnContractTests(sqlServer);
+
 public sealed class SqlServerBatchTests(SqlServerFixture sqlServer) : BatchContractTests(sqlServer);
 
 public sealed class SqlServerOpenBatchTests(SqlServerFixture sqlServer) : OpenBatchContractTests(sqlServer);

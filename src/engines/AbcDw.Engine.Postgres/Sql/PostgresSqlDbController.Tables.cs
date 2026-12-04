@@ -8,8 +8,10 @@ public sealed partial class PostgresSqlDbController
     protected override SqlDataKind DataKindOf(string typeName, string owner) =>
         PostgresSql.DataKindOf(typeName, owner);
 
+    // An identity column never allows null. ALWAYS makes PostgreSQL refuse a value given for it.
     protected override string ColumnSql(SqlColumn column, bool isKey, bool isIndexed) =>
-        $"{Quote(column.Name)} {TypeName(column.DataKind)}{(column.IsNullable ? "" : " NOT NULL")}";
+        $"{Quote(column.Name)} {TypeName(column.DataKind)}" +
+        (column.IsGenerated ? " GENERATED ALWAYS AS IDENTITY" : column.IsNullable ? "" : " NOT NULL");
 
     protected override IReadOnlyList<string> AlterTableSql(
         SqlObjectName table, IReadOnlyList<SqlColumn> addColumns, IReadOnlyList<SqlColumnName> dropColumns)
@@ -57,7 +59,7 @@ public sealed partial class PostgresSqlDbController
     {
         return ReadAsync(
             """
-            SELECT a.attname::text, t.typname::text, a.attnotnull
+            SELECT a.attname::text, t.typname::text, a.attnotnull, a.attidentity::text <> ''
             FROM pg_attribute a
             JOIN pg_class c ON c.oid = a.attrelid
             JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -66,7 +68,8 @@ public sealed partial class PostgresSqlDbController
               AND a.attnum > 0 AND NOT a.attisdropped
             ORDER BY a.attnum
             """,
-            reader => new SqlCatalogColumn(reader.GetString(0), reader.GetString(1), !reader.GetBoolean(2)),
+            reader => new SqlCatalogColumn(
+                reader.GetString(0), reader.GetString(1), !reader.GetBoolean(2), reader.GetBoolean(3)),
             cancellationToken,
             ("schema", name.Schema),
             ("name", name.Name),

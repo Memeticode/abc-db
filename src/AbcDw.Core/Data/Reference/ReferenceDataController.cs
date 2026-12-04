@@ -39,6 +39,7 @@ public sealed class ReferenceDataController(ISqlDbController sql)
         {
             Name = reference.AuditTable,
             Columns = [.. ReferenceDataAudit.Columns, .. reference.Columns.Select(AuditCopy)],
+            KeyColumns = [ReferenceDataAudit.EventIdColumn],
             Indexes =
             [
                 // Finds the changes to one row, oldest first.
@@ -48,7 +49,7 @@ public sealed class ReferenceDataController(ISqlDbController sql)
                     KeyColumns =
                     [
                         .. reference.KeyColumns.Select(key => new SqlSort(key)),
-                        new SqlSort(ReferenceDataAudit.EventAtColumn),
+                        new SqlSort(ReferenceDataAudit.EventIdColumn),
                     ],
                 },
             ],
@@ -189,7 +190,7 @@ public sealed class ReferenceDataController(ISqlDbController sql)
                 Filters = key
                     .Select(value => new SqlFilter(value.Column, SqlFilterOperator.Equal, value.Value))
                     .ToArray(),
-                Sorts = [new SqlSort(ReferenceDataAudit.EventAtColumn)],
+                Sorts = [new SqlSort(ReferenceDataAudit.EventIdColumn)],
             },
             cancellationToken);
     }

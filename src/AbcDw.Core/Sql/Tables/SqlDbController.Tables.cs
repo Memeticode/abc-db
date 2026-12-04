@@ -4,7 +4,11 @@ namespace AbcDw;
 public abstract partial class SqlDbController
 {
     /// <summary>A column as the system catalog describes it, before its type is mapped to a data kind.</summary>
-    protected sealed record SqlCatalogColumn(string Name, string TypeName, bool IsNullable);
+    /// <param name="Name">The column's name.</param>
+    /// <param name="TypeName">The engine's name for the column's type.</param>
+    /// <param name="IsNullable">Whether the column allows null.</param>
+    /// <param name="IsGenerated">Whether the column is a table's column that the database fills in with increasing numbers.</param>
+    protected sealed record SqlCatalogColumn(string Name, string TypeName, bool IsNullable, bool IsGenerated = false);
 
     /// <summary>Maps one of the engine's type names, as its system catalog gives it, to a data kind.</summary>
     /// <param name="typeName">The type name, for example <c>int4</c> or <c>nvarchar</c>.</param>
@@ -17,11 +21,12 @@ public abstract partial class SqlDbController
         Name = new SqlColumnName(column.Name),
         DataKind = DataKindOf(column.TypeName, $"Column {Label(owner)}.{column.Name}"),
         IsNullable = column.IsNullable,
+        IsGenerated = column.IsGenerated,
     };
 
     /// <summary>
-    /// The definition of one column inside CREATE TABLE: its quoted name, its type, and whether
-    /// it allows null.
+    /// The definition of one column inside CREATE TABLE: its quoted name, its type, whether it
+    /// allows null, and whether the database fills it in with increasing numbers.
     /// </summary>
     /// <param name="column">The column.</param>
     /// <param name="isKey">True when the column is part of the table's key, which never allows null.</param>
@@ -66,6 +71,7 @@ public abstract partial class SqlDbController
             throw new ArgumentException($"Table {Label(table.Name)} has no columns.");
         }
 
+        SqlColumnRules.Check(table);
         SqlIndexRules.Check(table);
         SqlForeignKeyRules.Check(table);
 
@@ -99,6 +105,7 @@ public abstract partial class SqlDbController
         }
 
         var label = Label(command.Table);
+        SqlColumnRules.CheckAdded(command.Table, command.AddColumns);
         var table = await GetTableAsync(command.Table, cancellationToken)
             ?? throw new InvalidOperationException($"Cannot alter table {label} because it does not exist.");
         var existing = table.Columns.Select(column => column.Name).ToHashSet();

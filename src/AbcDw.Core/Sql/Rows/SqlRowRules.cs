@@ -95,8 +95,8 @@ public static class SqlRowRules
     /// <param name="columns">The columns that values are given for.</param>
     /// <param name="rows">The rows to add.</param>
     /// <exception cref="ArgumentException">
-    /// No column is named, a column is named twice or is not in the table, a column that does
-    /// not allow null is left out, there are no rows or more than
+    /// No column is named, a column is named twice, is not in the table, or is filled in by the
+    /// database, a column that does not allow null is left out, there are no rows or more than
     /// <see cref="InsertRowsCommand.MaxRows"/>, a row has the wrong number of values, or a
     /// value cannot be stored in its column.
     /// </exception>
@@ -107,7 +107,7 @@ public static class SqlRowRules
         var targets = ResolveColumns(table, columns);
 
         var missing = table.Columns
-            .Where(column => !column.IsNullable && !columns.Contains(column.Name))
+            .Where(column => !column.IsNullable && !column.IsGenerated && !columns.Contains(column.Name))
             .Select(column => column.Name.Name)
             .ToList();
         if (missing.Count > 0)
@@ -143,7 +143,8 @@ public static class SqlRowRules
     /// with every value converted as <see cref="CheckValue"/> does.
     /// </summary>
     /// <exception cref="ArgumentException">
-    /// The table has no key, a key column is not named, two rows have the same key, or the
+    /// The table has no key, a key column is not named or is filled in by the database, two
+    /// rows have the same key, or the
     /// rows break a rule that <see cref="CheckInsert"/> checks.
     /// </exception>
     public static IReadOnlyList<IReadOnlyList<object?>> CheckUpsert(
@@ -154,6 +155,17 @@ public static class SqlRowRules
         {
             throw new ArgumentException(
                 $"Rows cannot be matched to the rows of {label} because the table has no key.");
+        }
+
+        var generated = table.Columns
+            .Where(column => column.IsGenerated && table.KeyColumns.Contains(column.Name))
+            .Select(column => column.Name.Name)
+            .ToList();
+        if (generated.Count > 0)
+        {
+            throw new ArgumentException(
+                $"Rows cannot be matched to the rows of {label} because the database fills in its key " +
+                $"column '{generated[0]}', so a new row's key is not known beforehand.");
         }
 
         var converted = CheckInsert(table, columns, rows);
@@ -178,8 +190,8 @@ public static class SqlRowRules
     /// them converted as <see cref="CheckValue"/> does.
     /// </summary>
     /// <exception cref="ArgumentException">
-    /// No value is given, a column is set twice or is not in the table, or a value cannot be
-    /// stored in its column.
+    /// No value is given, a column is set twice, is not in the table, or is filled in by the
+    /// database, or a value cannot be stored in its column.
     /// </exception>
     public static IReadOnlyList<SqlColumnValue> CheckUpdate(SqlTable table, IReadOnlyList<SqlColumnValue> values)
     {
@@ -239,6 +251,12 @@ public static class SqlRowRules
             if (!seen.Add(name))
             {
                 throw new ArgumentException($"Column '{name.Name}' of {label} is named more than once.");
+            }
+
+            if (column.IsGenerated)
+            {
+                throw new ArgumentException(
+                    $"Column '{name.Name}' of {label} cannot be given a value because the database fills it in.");
             }
 
             columns.Add(column);
