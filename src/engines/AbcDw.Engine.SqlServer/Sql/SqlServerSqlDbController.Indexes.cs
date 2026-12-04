@@ -108,6 +108,31 @@ public sealed partial class SqlServerSqlDbController
             .ToList();
     }
 
+    // SQL Server only wants an index's name to be new to its table. The rest of the schema is
+    // checked so that it refuses the names PostgreSQL refuses.
+    protected override async Task<bool> IndexNameIsTakenAsync(
+        string schema, string index, CancellationToken cancellationToken)
+    {
+        var rows = await ReadAsync(
+            """
+            SELECT 1
+            FROM sys.indexes i
+            JOIN sys.objects o ON o.object_id = i.object_id
+            JOIN sys.schemas s ON s.schema_id = o.schema_id
+            WHERE s.name = @schema AND i.name = @index
+            UNION ALL
+            SELECT 1
+            FROM sys.objects o
+            JOIN sys.schemas s ON s.schema_id = o.schema_id
+            WHERE s.name = @schema AND o.name = @index AND o.type IN ('U', 'V', 'SO')
+            """,
+            reader => reader.GetInt32(0),
+            cancellationToken,
+            ("schema", schema),
+            ("index", index));
+        return rows.Count > 0;
+    }
+
     /// <summary>Whether the table has an index of that name, of any kind.</summary>
     protected override async Task<bool> IndexExistsAsync(SqlObjectName table, string index, CancellationToken cancellationToken)
     {

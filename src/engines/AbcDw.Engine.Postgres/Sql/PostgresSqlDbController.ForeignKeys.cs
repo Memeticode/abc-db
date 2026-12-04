@@ -60,6 +60,35 @@ public sealed partial class PostgresSqlDbController
             .ToList();
     }
 
+    // PostgreSQL only wants a constraint's name to be new to its table. The rest of the schema
+    // is checked so that it refuses the names SQL Server refuses.
+    protected override async Task<bool> ForeignKeyNameIsTakenAsync(
+        string schema, string foreignKey, CancellationToken cancellationToken)
+    {
+        var rows = await ReadAsync(
+            """
+            SELECT 1
+            FROM pg_constraint con
+            JOIN pg_namespace n ON n.oid = con.connamespace
+            WHERE n.nspname = @schema AND con.conname = @foreign_key
+            UNION ALL
+            SELECT 1
+            FROM pg_class c
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = @schema AND c.relname = @foreign_key AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+            UNION ALL
+            SELECT 1
+            FROM pg_proc p
+            JOIN pg_namespace n ON n.oid = p.pronamespace
+            WHERE n.nspname = @schema AND p.proname = @foreign_key
+            """,
+            reader => reader.GetInt32(0),
+            cancellationToken,
+            ("schema", schema),
+            ("foreign_key", foreignKey));
+        return rows.Count > 0;
+    }
+
     /// <summary>Whether the table has a foreign key of that name, of any kind.</summary>
     protected override async Task<bool> ForeignKeyExistsAsync(
         SqlObjectName table, string foreignKey, CancellationToken cancellationToken)

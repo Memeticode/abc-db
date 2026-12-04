@@ -49,6 +49,8 @@ public abstract partial class SqlDbController
     private async Task CreateTableAsync(SqlTable table, CancellationToken cancellationToken)
     {
         var statements = CreateTableStatements(table);
+        await CheckIndexNamesAsync(table.Name, table.Indexes, cancellationToken);
+        await CheckForeignKeyNamesAsync(table.Name, table.ForeignKeys, cancellationToken);
         await CheckForeignKeysAsync(table, cancellationToken);
         await RunInTransactionAsync(statements, cancellationToken);
     }

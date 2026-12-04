@@ -30,6 +30,116 @@ public abstract partial class SqlDbController
     /// <summary>The transaction of the batch the current call is part of, or null outside a batch.</summary>
     protected DbTransaction? BatchTransaction => _session.Value?.Transaction;
 
+    public async Task<ISqlBatch> BeginBatchAsync(CancellationToken cancellationToken = default)
+    {
+        var connection = await OpenConnectionAsync(cancellationToken);
+        try
+        {
+            var transaction = await connection.BeginTransactionAsync(cancellationToken);
+            return new OpenBatch(this, new Session(connection, transaction));
+        }
+        catch
+        {
+            await connection.DisposeAsync();
+            throw;
+        }
+    }
+
+    /// <summary>A batch whose commands and queries arrive one at a time.</summary>
+    private sealed class OpenBatch(SqlDbController controller, Session session) : ISqlBatch
+    {
+        /// <summary>Why the batch can no longer be used, or null while it is open.</summary>
+        private string? _ended;
+
+        public async Task ExecuteAsync(ISqlCommand command, CancellationToken cancellationToken = default)
+        {
+            ArgumentNullException.ThrowIfNull(command);
+            await RunAsync(() => controller.ExecuteAsync(command, cancellationToken));
+        }
+
+        public async Task<TResult> QueryAsync<TResult>(
+            ISqlQuery<TResult> query, CancellationToken cancellationToken = default)
+        {
+            ArgumentNullException.ThrowIfNull(query);
+            if (query is PreviewBatchQuery)
+            {
+                throw new InvalidOperationException("A batch cannot be previewed inside an open batch.");
+            }
+
+            TResult result = default!;
+            await RunAsync(async () => result = await controller.QueryAsync(query, cancellationToken));
+            return result;
+        }
+
+        public async Task CommitAsync(CancellationToken cancellationToken = default)
+        {
+            CheckOpen();
+            _ended = "it has been committed";
+            await session.Transaction.CommitAsync(cancellationToken);
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            if (_ended is null)
+            {
+                _ended = "it has been disposed";
+                await RollBackAsync();
+            }
+
+            await session.Transaction.DisposeAsync();
+            await session.Connection.DisposeAsync();
+        }
+
+        /// <summary>
+        /// Runs one operation of the controller on the batch's transaction, and undoes the
+        /// batch when the operation fails.
+        /// </summary>
+        private async Task RunAsync(Func<Task> operation)
+        {
+            CheckOpen();
+
+            // The session is set in this method's own async flow, so it is gone again when
+            // the method returns and the caller's other work is not affected.
+            controller._session.Value = session;
+            try
+            {
+                await operation();
+            }
+            catch
+            {
+                // Engines disagree on whether a transaction can go on after an error, so it
+                // never does.
+                _ended = "one of its operations failed and it was undone";
+                await RollBackAsync();
+                throw;
+            }
+            finally
+            {
+                controller._session.Value = null;
+            }
+        }
+
+        private void CheckOpen()
+        {
+            if (_ended is not null)
+            {
+                throw new InvalidOperationException($"The batch cannot be used because {_ended}.");
+            }
+        }
+
+        private async Task RollBackAsync()
+        {
+            try
+            {
+                await session.Transaction.RollbackAsync(CancellationToken.None);
+            }
+            catch (InvalidOperationException)
+            {
+                // Some engines roll the transaction back themselves after a severe error.
+            }
+        }
+    }
+
     private async Task ExecuteBatchAsync(BatchCommand batch, CancellationToken cancellationToken)
     {
         var (preview, error) = await RunBatchAsync(batch.Commands, commit: true, cancellationToken);
@@ -47,36 +157,22 @@ public abstract partial class SqlDbController
         IReadOnlyList<ISqlCommand> commands, bool commit, CancellationToken cancellationToken)
     {
         var flat = new BatchCommand(commands).Flatten();
+        if (_session.Value is { } open)
+        {
+            // Inside an open batch the commands join it. When one fails, the open batch is
+            // the one that undoes everything.
+            return await RunCommandsAsync(flat, open, cancellationToken);
+        }
+
         await using var connection = await OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
         var session = new Session(connection, transaction);
         _session.Value = session;
 
-        var steps = new List<SqlBatchStep>();
-        SqlBatchFailure? failure = null;
-        Exception? error = null;
         try
         {
-            for (var i = 0; i < flat.Count && failure is null; i++)
-            {
-                var firstStatement = session.Statements.Count;
-                try
-                {
-                    await ExecuteAsync(flat[i], cancellationToken);
-                }
-                catch (Exception e) when (e is not OperationCanceledException)
-                {
-                    error = e;
-                    failure = new SqlBatchFailure(i, flat[i], e.Message);
-                }
-
-                steps.Add(new SqlBatchStep(
-                    flat[i],
-                    SqlCommandDescriptions.Describe(flat[i]),
-                    session.Statements.Skip(firstStatement).ToArray()));
-            }
-
-            if (failure is null && commit)
+            var result = await RunCommandsAsync(flat, session, cancellationToken);
+            if (result.Preview.Failure is null && commit)
             {
                 await transaction.CommitAsync(cancellationToken);
             }
@@ -91,10 +187,42 @@ public abstract partial class SqlDbController
                     // Some engines roll the transaction back themselves after a severe error.
                 }
             }
+
+            return result;
         }
         finally
         {
             _session.Value = null;
+        }
+    }
+
+    /// <summary>
+    /// Runs the commands in order on a session's transaction and stops at the first one that
+    /// fails. The transaction is left open.
+    /// </summary>
+    private async Task<(SqlBatchPreview Preview, Exception? Error)> RunCommandsAsync(
+        IReadOnlyList<ISqlCommand> flat, Session session, CancellationToken cancellationToken)
+    {
+        var steps = new List<SqlBatchStep>();
+        SqlBatchFailure? failure = null;
+        Exception? error = null;
+        for (var i = 0; i < flat.Count && failure is null; i++)
+        {
+            var firstStatement = session.Statements.Count;
+            try
+            {
+                await ExecuteAsync(flat[i], cancellationToken);
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                error = e;
+                failure = new SqlBatchFailure(i, flat[i], e.Message);
+            }
+
+            steps.Add(new SqlBatchStep(
+                flat[i],
+                SqlCommandDescriptions.Describe(flat[i]),
+                session.Statements.Skip(firstStatement).ToArray()));
         }
 
         return (new SqlBatchPreview { Steps = steps, Failure = failure }, error);

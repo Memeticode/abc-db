@@ -24,6 +24,32 @@ public abstract partial class SqlDbController
         SqlObjectName table, string index, CancellationToken cancellationToken);
 
     /// <summary>
+    /// Whether a new index cannot take the name because an index of any table in the schema,
+    /// or a table or view in the schema, already has it.
+    /// </summary>
+    /// <remarks>
+    /// Some engines keep index names apart per table and others per schema. Checking the whole
+    /// schema on every engine makes them refuse the same names.
+    /// </remarks>
+    protected abstract Task<bool> IndexNameIsTakenAsync(
+        string schema, string index, CancellationToken cancellationToken);
+
+    /// <summary>Checks that the names of a table's new indexes are free in its schema.</summary>
+    private async Task CheckIndexNamesAsync(
+        SqlObjectName table, IEnumerable<SqlIndex> indexes, CancellationToken cancellationToken)
+    {
+        foreach (var index in indexes)
+        {
+            if (index.Name == table.Name || await IndexNameIsTakenAsync(table.Schema, index.Name, cancellationToken))
+            {
+                throw new InvalidOperationException(
+                    $"Cannot create index '{index.Name}' on {Label(table)} because schema '{table.Schema}' " +
+                    "already has an index, table, or view of that name.");
+            }
+        }
+    }
+
+    /// <summary>
     /// The statements that make existing columns ready to be part of an index's key or of a
     /// foreign key, for an engine that needs such columns to have a bounded size. By default
     /// there are none.
@@ -38,11 +64,7 @@ public abstract partial class SqlDbController
         var table = await GetTableAsync(command.Table, cancellationToken)
             ?? throw new InvalidOperationException(
                 $"Cannot create index '{command.Index.Name}' because table {label} does not exist.");
-        if (await IndexExistsAsync(command.Table, command.Index.Name, cancellationToken))
-        {
-            throw new InvalidOperationException($"Table {label} already has an index named '{command.Index.Name}'.");
-        }
-
+        await CheckIndexNamesAsync(command.Table, [command.Index], cancellationToken);
         SqlIndexRules.Check(new SqlTable { Name = table.Name, Columns = table.Columns, Indexes = [command.Index] });
 
         var statements = await IndexableColumnStatementsAsync(

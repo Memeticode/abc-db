@@ -58,6 +58,24 @@ public sealed partial class SqlServerSqlDbController
             .ToList();
     }
 
+    // SQL Server keeps constraints, tables, views, and routines of a schema under one set of names.
+    protected override async Task<bool> ForeignKeyNameIsTakenAsync(
+        string schema, string foreignKey, CancellationToken cancellationToken)
+    {
+        var rows = await ReadAsync(
+            """
+            SELECT 1
+            FROM sys.objects o
+            JOIN sys.schemas s ON s.schema_id = o.schema_id
+            WHERE s.name = @schema AND o.name = @foreign_key
+            """,
+            reader => reader.GetInt32(0),
+            cancellationToken,
+            ("schema", schema),
+            ("foreign_key", foreignKey));
+        return rows.Count > 0;
+    }
+
     /// <summary>Whether the table has a foreign key of that name, of any kind.</summary>
     protected override async Task<bool> ForeignKeyExistsAsync(
         SqlObjectName table, string foreignKey, CancellationToken cancellationToken)

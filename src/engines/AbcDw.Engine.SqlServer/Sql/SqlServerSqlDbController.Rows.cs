@@ -91,8 +91,9 @@ public sealed partial class SqlServerSqlDbController
             ORDER BY page.{RowNumber}
             """;
 
-        await using var connection = await OpenConnectionAsync(cancellationToken);
-        await using var command = CreateCommand(connection, null, sql);
+        // Inside a batch the rows are read as the batch has left them.
+        await using var connection = BatchConnection is null ? await OpenConnectionAsync(cancellationToken) : null;
+        await using var command = CreateCommand(BatchConnection ?? connection!, BatchTransaction, sql);
         AddParameters(command, read.Values);
 
         long total = 0;

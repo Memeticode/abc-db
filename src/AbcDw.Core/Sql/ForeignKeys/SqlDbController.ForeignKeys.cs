@@ -19,6 +19,34 @@ public abstract partial class SqlDbController
     protected abstract Task<List<SqlObjectName>> GetReferencingTablesAsync(
         SqlObjectName table, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Whether a new foreign key cannot take the name because a foreign key or other constraint
+    /// of any table in the schema, or a table, view, procedure, or function in the schema,
+    /// already has it.
+    /// </summary>
+    /// <remarks>
+    /// Some engines keep constraint names apart per table and others per schema. Checking the
+    /// whole schema on every engine makes them refuse the same names.
+    /// </remarks>
+    protected abstract Task<bool> ForeignKeyNameIsTakenAsync(
+        string schema, string foreignKey, CancellationToken cancellationToken);
+
+    /// <summary>Checks that the names of a table's new foreign keys are free in its schema.</summary>
+    private async Task CheckForeignKeyNamesAsync(
+        SqlObjectName table, IEnumerable<SqlForeignKey> foreignKeys, CancellationToken cancellationToken)
+    {
+        foreach (var foreignKey in foreignKeys)
+        {
+            if (foreignKey.Name == table.Name
+                || await ForeignKeyNameIsTakenAsync(table.Schema, foreignKey.Name, cancellationToken))
+            {
+                throw new InvalidOperationException(
+                    $"Cannot create foreign key '{foreignKey.Name}' on {Label(table)} because schema " +
+                    $"'{table.Schema}' already has a constraint, table, view, procedure, or function of that name.");
+            }
+        }
+    }
+
     /// <summary>The constraint clause for a foreign key, as used when creating or altering a table.</summary>
     private string ForeignKeySql(SqlForeignKey foreignKey) =>
         $"CONSTRAINT {Quote(foreignKey.Name)} FOREIGN KEY ({string.Join(", ", foreignKey.Columns.Select(Quote))}) " +
@@ -49,11 +77,7 @@ public abstract partial class SqlDbController
         var table = await GetTableAsync(command.Table, cancellationToken)
             ?? throw new InvalidOperationException(
                 $"Cannot create foreign key '{command.ForeignKey.Name}' because table {label} does not exist.");
-        if (await ForeignKeyExistsAsync(command.Table, command.ForeignKey.Name, cancellationToken))
-        {
-            throw new InvalidOperationException(
-                $"Table {label} already has a foreign key named '{command.ForeignKey.Name}'.");
-        }
+        await CheckForeignKeyNamesAsync(command.Table, [command.ForeignKey], cancellationToken);
 
         // The new foreign key is checked on its own, then the cascading routes of the table
         // are checked with its existing foreign keys included.

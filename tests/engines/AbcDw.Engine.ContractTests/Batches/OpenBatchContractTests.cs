@@ -1,0 +1,185 @@
+using System.Data.Common;
+using Xunit;
+
+namespace AbcDw.Engine.ContractTests;
+
+/// <summary>
+/// Running commands and queries one at a time through an <see cref="ISqlBatch"/>, where a
+/// query sees what the batch has changed so far.
+/// </summary>
+public abstract class OpenBatchContractTests(SqlEngineFixture engine) : SqlContractTests(engine)
+{
+    private static readonly SqlColumnName[] OrderColumns = [new("order_id"), new("customer")];
+
+    private async Task<SqlObjectName> CreateOrdersAsync()
+    {
+        var name = new SqlObjectName("warehouse", Unique("orders"));
+        await Controller.ExecuteAsync(new CreateTableCommand(OrdersTable(name)));
+        return name;
+    }
+
+    private static InsertRowsCommand Insert(SqlObjectName table, params object?[][] rows) =>
+        new(table, OrderColumns, rows);
+
+    private static GetRowsQuery AllRows(SqlObjectName table) =>
+        new(table, GetRowsQuery.MaxLimit) { Columns = OrderColumns };
+
+    [Fact]
+    public async Task QueryInsideTheBatchSeesItsChangesAndCommitKeepsThem()
+    {
+        var orders = await CreateOrdersAsync();
+        await Engine.InsertRowsAsync(orders, ["order_id", "customer"], [1L, "Ada"]);
+
+        await using (var batch = await Controller.BeginBatchAsync())
+        {
+            await batch.ExecuteAsync(Insert(orders, [2L, "Grace"]));
+            await batch.ExecuteAsync(new UpdateRowsCommand(orders, [new SqlColumnValue(new("customer"), "Ada L.")])
+            {
+                Filters = [new SqlFilter(new("order_id"), SqlFilterOperator.Equal, 1L)],
+            });
+
+            var seen = await batch.QueryAsync(AllRows(orders));
+            Assert.Equal(2, seen.TotalRowCount);
+            Assert.Equal(
+                new object?[][] { new object?[] { 1L, "Ada L." }, new object?[] { 2L, "Grace" } },
+                seen.Rows.Select(row => row.ToArray()).ToArray());
+
+            await batch.CommitAsync();
+        }
+
+        Assert.Equal(
+            new object?[][] { new object?[] { 1L, "Ada L." }, new object?[] { 2L, "Grace" } },
+            await RowsAsync(orders, "order_id", "customer"));
+    }
+
+    [Fact]
+    public async Task BatchThatIsNotCommittedLeavesNothingBehind()
+    {
+        var orders = new SqlObjectName("warehouse", Unique("orders"));
+
+        await using (var batch = await Controller.BeginBatchAsync())
+        {
+            await batch.ExecuteAsync(new CreateTableCommand(OrdersTable(orders)));
+            await batch.ExecuteAsync(Insert(orders, [1L, "Ada"]));
+
+            // The table and its row are there as far as the batch is concerned.
+            Assert.NotNull(await batch.QueryAsync(new GetTableQuery(orders)));
+            Assert.Equal(1, (await batch.QueryAsync(AllRows(orders))).TotalRowCount);
+        }
+
+        Assert.False(await Controller.QueryAsync(new ObjectExistsQuery(orders, SqlObjectKind.Table)));
+    }
+
+    [Fact]
+    public async Task FailedCommandUndoesTheBatchAndEndsIt()
+    {
+        var orders = await CreateOrdersAsync();
+        await Engine.InsertRowsAsync(orders, ["order_id", "customer"], [1L, "Ada"]);
+
+        await using var batch = await Controller.BeginBatchAsync();
+        await batch.ExecuteAsync(Insert(orders, [2L, "Grace"]));
+
+        // The key 1 is already there.
+        await Assert.ThrowsAnyAsync<DbException>(() => batch.ExecuteAsync(Insert(orders, [1L, "Again"])));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => batch.ExecuteAsync(Insert(orders, [3L, "Edsger"])));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => batch.QueryAsync(AllRows(orders)));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => batch.CommitAsync());
+        Assert.Equal(
+            new object?[][] { new object?[] { 1L, "Ada" } },
+            await RowsAsync(orders, "order_id", "customer"));
+    }
+
+    [Fact]
+    public async Task FailedQueryUndoesTheBatchAndEndsIt()
+    {
+        var orders = await CreateOrdersAsync();
+
+        await using var batch = await Controller.BeginBatchAsync();
+        await batch.ExecuteAsync(Insert(orders, [1L, "Ada"]));
+
+        var missing = new SqlObjectName("warehouse", Unique("missing"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => batch.QueryAsync(AllRows(missing)));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => batch.CommitAsync());
+        Assert.Empty(await RowsAsync(orders, "order_id", "customer"));
+    }
+
+    [Fact]
+    public async Task CommittedBatchCannotBeUsedAgain()
+    {
+        var orders = await CreateOrdersAsync();
+
+        await using var batch = await Controller.BeginBatchAsync();
+        await batch.ExecuteAsync(Insert(orders, [1L, "Ada"]));
+        await batch.CommitAsync();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => batch.ExecuteAsync(Insert(orders, [2L, "Grace"])));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => batch.CommitAsync());
+        Assert.Single(await RowsAsync(orders, "order_id", "customer"));
+    }
+
+    [Fact]
+    public async Task BatchCommandInsideTheBatchJoinsIt()
+    {
+        var orders = await CreateOrdersAsync();
+
+        await using (var batch = await Controller.BeginBatchAsync())
+        {
+            await batch.ExecuteAsync(new BatchCommand([Insert(orders, [1L, "Ada"]), Insert(orders, [2L, "Grace"])]));
+            Assert.Equal(2, (await batch.QueryAsync(AllRows(orders))).TotalRowCount);
+        }
+
+        // The batch was not committed, so the rows of the batch command inside it are gone too.
+        Assert.Empty(await RowsAsync(orders, "order_id", "customer"));
+    }
+
+    [Fact]
+    public async Task FailedBatchCommandInsideTheBatchUndoesAllOfIt()
+    {
+        var orders = await CreateOrdersAsync();
+
+        await using var batch = await Controller.BeginBatchAsync();
+        await batch.ExecuteAsync(Insert(orders, [1L, "Ada"]));
+
+        var error = await Assert.ThrowsAsync<SqlBatchException>(() => batch.ExecuteAsync(
+            new BatchCommand([Insert(orders, [2L, "Grace"]), Insert(orders, [2L, "Again"])])));
+        Assert.Equal(1, error.Failure.CommandIndex);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => batch.CommitAsync());
+        Assert.Empty(await RowsAsync(orders, "order_id", "customer"));
+    }
+
+    [Fact]
+    public async Task PreviewInsideTheBatchIsRefusedAndTheBatchGoesOn()
+    {
+        var orders = await CreateOrdersAsync();
+
+        await using (var batch = await Controller.BeginBatchAsync())
+        {
+            await batch.ExecuteAsync(Insert(orders, [1L, "Ada"]));
+            await Assert.ThrowsAsync<InvalidOperationException>(
+                () => batch.QueryAsync(new PreviewBatchQuery([Insert(orders, [2L, "Grace"])])));
+            await batch.CommitAsync();
+        }
+
+        Assert.Single(await RowsAsync(orders, "order_id", "customer"));
+    }
+
+    [Fact]
+    public async Task PagingInsideTheBatchCountsItsRows()
+    {
+        var orders = await CreateOrdersAsync();
+
+        await using var batch = await Controller.BeginBatchAsync();
+        await batch.ExecuteAsync(Insert(orders, [1L, "Ada"], [2L, "Grace"], [3L, "Edsger"]));
+
+        var page = await batch.QueryAsync(new GetRowsQuery(orders, limit: 2, offset: 2) { Columns = OrderColumns });
+        Assert.Equal(3, page.TotalRowCount);
+        Assert.Equal(new object?[] { 3L, "Edsger" }, Assert.Single(page.Rows).ToArray());
+
+        var beyond = await batch.QueryAsync(new GetRowsQuery(orders, limit: 2, offset: 5) { Columns = OrderColumns });
+        Assert.Equal(3, beyond.TotalRowCount);
+        Assert.Empty(beyond.Rows);
+    }
+}

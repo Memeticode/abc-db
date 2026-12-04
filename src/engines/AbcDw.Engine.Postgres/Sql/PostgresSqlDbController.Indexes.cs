@@ -90,6 +90,24 @@ public sealed partial class PostgresSqlDbController
         static bool NullsFirst(CatalogIndexColumn column) => (column.Options & NullsFirstOption) != 0;
     }
 
+    // PostgreSQL keeps indexes, tables, views, and sequences of a schema under one set of names.
+    protected override async Task<bool> IndexNameIsTakenAsync(
+        string schema, string index, CancellationToken cancellationToken)
+    {
+        var rows = await ReadAsync(
+            """
+            SELECT 1
+            FROM pg_class c
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = @schema AND c.relname = @index
+            """,
+            reader => reader.GetInt32(0),
+            cancellationToken,
+            ("schema", schema),
+            ("index", index));
+        return rows.Count > 0;
+    }
+
     /// <summary>Whether the table has an index of that name, of any kind.</summary>
     protected override async Task<bool> IndexExistsAsync(SqlObjectName table, string index, CancellationToken cancellationToken)
     {

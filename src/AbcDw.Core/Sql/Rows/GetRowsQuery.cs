@@ -5,6 +5,7 @@ namespace AbcDw;
 /// The answer also carries the total number of rows that match the filters. The page and
 /// the total are read from the same snapshot of the data, so they agree with each other.
 /// The query fails when the table or view does not exist or a named column is not in it.
+/// Run through an <see cref="ISqlBatch"/>, the query sees the rows as the batch has left them.
 /// </remarks>
 public sealed record GetRowsQuery : ISqlQuery<SqlRowSet>
 {

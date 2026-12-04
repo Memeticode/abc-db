@@ -20,4 +20,10 @@ public interface ISqlDbController
     /// <summary>Reads from the database without changing it.</summary>
     /// <exception cref="System.NotSupportedException">The engine does not support this query.</exception>
     Task<TResult> QueryAsync<TResult>(ISqlQuery<TResult> query, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Starts a unit of work that commands and queries are run through one at a time. Nothing
+    /// is kept until the batch is committed. The caller disposes it.
+    /// </summary>
+    Task<ISqlBatch> BeginBatchAsync(CancellationToken cancellationToken = default);
 }

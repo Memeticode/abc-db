@@ -6,8 +6,9 @@ namespace AbcDw;
 /// <remarks>
 /// <para>
 /// The index must follow <see cref="SqlIndexRules"/>. The command fails with
-/// <see cref="InvalidOperationException"/> when the table does not exist or already has an
-/// index of that name. A unique index fails when the rows already in the table repeat a key.
+/// <see cref="InvalidOperationException"/> when the table does not exist, or when an
+/// index of any table in the schema, or a table or view in the schema, already has the index's
+/// name. A unique index fails when the rows already in the table repeat a key.
 /// </para>
 /// <para>
 /// On SQL Server, a text or binary column that the index is ordered by is given an indexable

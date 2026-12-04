@@ -54,21 +54,42 @@ public sealed partial class PostgresSqlDbController
             $"LIMIT {read.Limit.ToString(CultureInfo.InvariantCulture)} " +
             $"OFFSET {read.Offset.ToString(CultureInfo.InvariantCulture)}";
 
+        if (BatchConnection is { } batchConnection)
+        {
+            // Inside a batch the rows are read as the batch has left them. The batch's own
+            // changes cannot move between the two statements.
+            return await ReadBothAsync(batchConnection, BatchTransaction);
+        }
+
         // One snapshot for both statements, so the total always matches the page.
         await using var connection = await OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(
             IsolationLevel.RepeatableRead, cancellationToken);
+        var result = await ReadBothAsync(connection, transaction);
+        await transaction.CommitAsync(cancellationToken);
+        return result;
 
-        long total;
-        await using (var count = CreateCommand(connection, transaction, countSql))
+        async Task<SqlRowSet> ReadBothAsync(DbConnection onConnection, DbTransaction? inTransaction)
         {
-            AddParameters(count, read.Values);
-            total = (long)(await count.ExecuteScalarAsync(cancellationToken))!;
+            return new SqlRowSet
+            {
+                Columns = read.Columns,
+                TotalRowCount = await CountAsync(onConnection, inTransaction),
+                Rows = await PageAsync(onConnection, inTransaction),
+            };
         }
 
-        var rows = new List<IReadOnlyList<object?>>();
-        await using (var select = CreateCommand(connection, transaction, rowsSql))
+        async Task<long> CountAsync(DbConnection onConnection, DbTransaction? inTransaction)
         {
+            await using var count = CreateCommand(onConnection, inTransaction, countSql);
+            AddParameters(count, read.Values);
+            return (long)(await count.ExecuteScalarAsync(cancellationToken))!;
+        }
+
+        async Task<List<IReadOnlyList<object?>>> PageAsync(DbConnection onConnection, DbTransaction? inTransaction)
+        {
+            var rows = new List<IReadOnlyList<object?>>();
+            await using var select = CreateCommand(onConnection, inTransaction, rowsSql);
             AddParameters(select, read.Values);
             await using var reader = await select.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))
@@ -81,10 +102,9 @@ public sealed partial class PostgresSqlDbController
 
                 rows.Add(row);
             }
-        }
 
-        await transaction.CommitAsync(cancellationToken);
-        return new SqlRowSet { Columns = read.Columns, Rows = rows, TotalRowCount = total };
+            return rows;
+        }
     }
 
     private static object ReadValue(DbDataReader reader, int ordinal, SqlDataKind kind) => kind switch

@@ -121,6 +121,73 @@ public abstract class ForeignKeyCommandContractTests(SqlEngineFixture engine) : 
     }
 
     [Fact]
+    public async Task ForeignKeyNameOfAnotherTableInTheSchemaIsRejected()
+    {
+        var customers = await CreateCustomersAsync();
+        var first = await CreateInvoicesAsync();
+        var second = await CreateInvoicesAsync();
+        var name = Unique("fk");
+        await Controller.ExecuteAsync(new CreateForeignKeyCommand(first, ForeignKey(name, customers)));
+
+        // Added to an existing table, and created together with a new one.
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Controller.ExecuteAsync(new CreateForeignKeyCommand(second, ForeignKey(name, customers))));
+        var third = new SqlObjectName("warehouse", Unique("invoices"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Controller.ExecuteAsync(new CreateTableCommand(
+            new SqlTable
+            {
+                Name = third,
+                Columns = [new SqlColumn { Name = new("customer_code"), DataKind = SqlDataKind.String }],
+                ForeignKeys = [ForeignKey(name, customers)],
+            })));
+
+        Assert.Null(await Controller.QueryAsync(new GetForeignKeyQuery(second, name)));
+        Assert.False(await Controller.QueryAsync(new ObjectExistsQuery(third, SqlObjectKind.Table)));
+    }
+
+    [Fact]
+    public async Task ForeignKeyNamedLikeATableInTheSchemaIsRejected()
+    {
+        var customers = await CreateCustomersAsync();
+        var invoices = await CreateInvoicesAsync();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Controller.ExecuteAsync(new CreateForeignKeyCommand(invoices, ForeignKey(customers.Name, customers))));
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Controller.ExecuteAsync(new CreateForeignKeyCommand(invoices, ForeignKey(invoices.Name, customers))));
+
+        var table = await Controller.QueryAsync(new GetTableQuery(invoices));
+        Assert.Empty(table!.ForeignKeys);
+    }
+
+    [Fact]
+    public async Task ForeignKeyNameCanBeUsedAgainInAnotherSchemaOrOnceItIsDropped()
+    {
+        var customers = await CreateCustomersAsync();
+        var first = await CreateInvoicesAsync();
+        var second = await CreateInvoicesAsync();
+        var elsewhere = new SqlObjectName("transform", Unique("invoices"));
+        await Controller.ExecuteAsync(new CreateTableCommand(new SqlTable
+        {
+            Name = elsewhere,
+            Columns = [new SqlColumn { Name = new("customer_code"), DataKind = SqlDataKind.String }],
+        }));
+        var name = Unique("fk");
+        await Controller.ExecuteAsync(new CreateForeignKeyCommand(first, ForeignKey(name, customers)));
+
+        await Controller.ExecuteAsync(new CreateForeignKeyCommand(elsewhere, ForeignKey(name, customers)));
+        await Controller.ExecuteAsync(new BatchCommand(
+        [
+            new DropForeignKeyCommand(first, name),
+            new CreateForeignKeyCommand(second, ForeignKey(name, customers)),
+        ]));
+
+        Assert.NotNull(await Controller.QueryAsync(new GetForeignKeyQuery(elsewhere, name)));
+        Assert.NotNull(await Controller.QueryAsync(new GetForeignKeyQuery(second, name)));
+        Assert.Null(await Controller.QueryAsync(new GetForeignKeyQuery(first, name)));
+    }
+
+    [Fact]
     public async Task ForeignKeyOnOrToAMissingTableIsRejected()
     {
         var customers = await CreateCustomersAsync();

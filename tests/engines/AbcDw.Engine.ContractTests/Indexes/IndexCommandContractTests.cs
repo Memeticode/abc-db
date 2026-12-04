@@ -105,6 +105,67 @@ public abstract class IndexCommandContractTests(SqlEngineFixture engine) : SqlCo
     }
 
     [Fact]
+    public async Task IndexNameOfAnotherTableInTheSchemaIsRejected()
+    {
+        var first = await CreateOrdersAsync();
+        var second = await CreateOrdersAsync();
+        var name = Unique("ix");
+        await Controller.ExecuteAsync(new CreateIndexCommand(first, Index(name, "customer")));
+
+        // Added to an existing table, and created together with a new one.
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Controller.ExecuteAsync(new CreateIndexCommand(second, Index(name, "customer"))));
+        var third = new SqlObjectName("warehouse", Unique("orders"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Controller.ExecuteAsync(
+            new CreateTableCommand(new SqlTable
+            {
+                Name = third,
+                Columns = OrdersTable(third).Columns,
+                Indexes = [Index(name, "customer")],
+            })));
+
+        Assert.Null(await Controller.QueryAsync(new GetIndexQuery(second, name)));
+        Assert.False(await Controller.QueryAsync(new ObjectExistsQuery(third, SqlObjectKind.Table)));
+    }
+
+    [Fact]
+    public async Task IndexNamedLikeATableInTheSchemaIsRejected()
+    {
+        var orders = await CreateOrdersAsync();
+        var other = await CreateOrdersAsync();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Controller.ExecuteAsync(new CreateIndexCommand(orders, Index(other.Name, "customer"))));
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Controller.ExecuteAsync(new CreateIndexCommand(orders, Index(orders.Name, "customer"))));
+
+        var table = await Controller.QueryAsync(new GetTableQuery(orders));
+        Assert.Empty(table!.Indexes);
+    }
+
+    [Fact]
+    public async Task IndexNameCanBeUsedAgainInAnotherSchemaOrOnceItIsDropped()
+    {
+        var first = await CreateOrdersAsync();
+        var second = await CreateOrdersAsync();
+        var elsewhere = new SqlObjectName("transform", Unique("orders"));
+        await Controller.ExecuteAsync(new CreateTableCommand(OrdersTable(elsewhere)));
+        var name = Unique("ix");
+        await Controller.ExecuteAsync(new CreateIndexCommand(first, Index(name, "customer")));
+
+        await Controller.ExecuteAsync(new CreateIndexCommand(elsewhere, Index(name, "customer")));
+        await Controller.ExecuteAsync(new BatchCommand(
+        [
+            new DropIndexCommand(first, name),
+            new CreateIndexCommand(second, Index(name, "customer")),
+        ]));
+
+        Assert.NotNull(await Controller.QueryAsync(new GetIndexQuery(elsewhere, name)));
+        Assert.NotNull(await Controller.QueryAsync(new GetIndexQuery(second, name)));
+        Assert.Null(await Controller.QueryAsync(new GetIndexQuery(first, name)));
+    }
+
+    [Fact]
     public async Task IndexOnAMissingTableIsRejected()
     {
         var missing = new SqlObjectName("warehouse", Unique("missing"));
