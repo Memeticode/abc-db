@@ -1,4 +1,12 @@
 namespace AbcDw;
 
-/// <summary>Creates a table with the given columns and key. Fails when the table already exists.</summary>
+/// <summary>
+/// Creates a table with the given columns, key, indexes, and foreign keys. Fails when the
+/// table already exists. Everything is created together: if any part fails, there is no table.
+/// </summary>
+/// <remarks>
+/// The indexes must follow <see cref="SqlIndexRules"/> and the foreign keys
+/// <see cref="SqlForeignKeyRules"/>. The command fails with <see cref="InvalidOperationException"/>
+/// when a foreign key refers to a table that does not exist.
+/// </remarks>
 public sealed record CreateTableCommand(SqlTable Table) : ISqlCommand;

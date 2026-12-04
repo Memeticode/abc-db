@@ -82,6 +82,9 @@ public sealed class PostgresFixture : SqlEngineFixture
         }
     }
 
+    public override Task DeleteRowsAsync(SqlObjectName table) =>
+        ExecuteAsync($"DELETE FROM \"{table.Schema}\".\"{table.Name}\"");
+
     /// <summary>Runs SQL directly, for setup that PostgreSQL-only tests need.</summary>
     public async Task ExecuteAsync(string sql)
     {

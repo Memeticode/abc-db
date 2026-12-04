@@ -1,6 +1,6 @@
 # ABCDw
 
-ABCDw is an all-in-one, self-hosted solution for modeling a business ontology, mapping it to data through a semantic layer, and operating the SQL warehouse that supplies that data. An analyst can start with a concept such as **Sales Order**, read its definition, find the table and key that represent an order, and see when the data was last refreshed.
+ABCDw is an all-in-one, self-hosted data warehouse (the "Dw" in the name). It models a business ontology, maps it to data through a semantic layer, and operates the SQL warehouse that supplies that data. An analyst can start with a concept such as **Sales Order**, read its definition, find the table and key that represent an order, and see when the data was last refreshed.
 
 ## Architecture
 
@@ -19,7 +19,7 @@ flowchart TD
     Host -->|1. Find Sales Order| Ontology
     Host -->|2. Look up its mapping| Mapping
     Mapping -->|transformation ID and member key| Host
-    subgraph WarehouseDb["AbcDwWarehouse"]
+    subgraph WarehouseDb["AbcDwData"]
         Transform["transform schema"]
         Warehouse["warehouse schema"]
         Transform -->|materializes into| Warehouse
@@ -31,7 +31,7 @@ flowchart TD
 | Database | Responsibility |
 | --- | --- |
 | `AbcDwCatalog` | The `ontology` schema defines populations, relations, and rules. Population subset relationships form a directed acyclic graph (DAG). The `mapping` schema connects these definitions to warehouse data through transformation IDs, member keys, relation endpoint keys, and rule validation views. |
-| `AbcDwWarehouse` | Stores transformation definitions, authored SQL views, generated output tables and maintenance procedures, validation checks, and refresh history. |
+| `AbcDwData` | Stores transformation definitions, authored SQL views, generated output tables and maintenance procedures, validation checks, and refresh history. |
 
 For example, when a consumer asks for **Sales Order** members, the host looks up the population in `ontology` and reads its binding from `mapping`. The binding identifies the `sales_orders` transformation and its `order_id` member key. The host resolves the transformation to its published output table, queries that table on the warehouse connection, and returns the order IDs to the consumer.
 

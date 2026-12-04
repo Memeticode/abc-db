@@ -6,7 +6,7 @@ using System.ComponentModel.DataAnnotations;
 namespace AbcDw;
 
 
-public sealed class TransformationInternalDefinition
+public sealed class DataTransformationInternalDefinition
 {
     /// <summary>
     /// The longest transformation ID allowed. PostgreSQL limits object names to 63 characters,

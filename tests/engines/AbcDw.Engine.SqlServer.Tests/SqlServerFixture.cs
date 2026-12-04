@@ -70,6 +70,9 @@ public sealed class SqlServerFixture : SqlEngineFixture
         }
     }
 
+    public override Task DeleteRowsAsync(SqlObjectName table) =>
+        ExecuteAsync($"DELETE FROM [{table.Schema}].[{table.Name}]");
+
     /// <summary>Runs SQL directly, for setup that SQL Server-only tests need.</summary>
     public async Task ExecuteAsync(string sql)
     {

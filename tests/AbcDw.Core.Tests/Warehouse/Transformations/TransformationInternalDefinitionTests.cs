@@ -9,11 +9,11 @@ public sealed class TransformationInternalDefinitionTests
     [Fact]
     public void IdAtTheMaximumLengthPassesValidation()
     {
-        Assert.Empty(Validate(new string('a', TransformationInternalDefinition.MaxIdLength)));
+        Assert.Empty(Validate(new string('a', DataTransformationInternalDefinition.MaxIdLength)));
     }
 
     [Theory]
-    [InlineData(TransformationInternalDefinition.MaxIdLength + 1)]
+    [InlineData(DataTransformationInternalDefinition.MaxIdLength + 1)]
     [InlineData(109)]
     public void IdLongerThanTheMaximumFailsValidation(int length)
     {
@@ -32,7 +32,7 @@ public sealed class TransformationInternalDefinitionTests
     [Fact]
     public void LongestGeneratedObjectNameFitsThePostgresLimit()
     {
-        var definition = Definition(new string('a', TransformationInternalDefinition.MaxIdLength));
+        var definition = Definition(new string('a', DataTransformationInternalDefinition.MaxIdLength));
 
         var names = new[]
         {
@@ -43,7 +43,7 @@ public sealed class TransformationInternalDefinitionTests
         Assert.All(names, name => Assert.True(name.Name.Length <= 63, $"{name.Name} is too long."));
     }
 
-    private static TransformationInternalDefinition Definition(string id) => new()
+    private static DataTransformationInternalDefinition Definition(string id) => new()
     {
         Id = id,
         IdColumns = [new SqlColumnName("order_id")],

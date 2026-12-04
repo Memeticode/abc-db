@@ -9,6 +9,10 @@ public sealed class PostgresSchemaTests(PostgresFixture postgres) : SchemaContra
 
 public sealed class PostgresTableTests(PostgresFixture postgres) : TableContractTests(postgres);
 
+public sealed class PostgresIndexTests(PostgresFixture postgres) : IndexContractTests(postgres);
+
+public sealed class PostgresForeignKeyTests(PostgresFixture postgres) : ForeignKeyContractTests(postgres);
+
 public sealed class PostgresViewTests(PostgresFixture postgres) : ViewContractTests(postgres);
 
 public sealed class PostgresRoutineTests(PostgresFixture postgres) : RoutineContractTests(postgres);

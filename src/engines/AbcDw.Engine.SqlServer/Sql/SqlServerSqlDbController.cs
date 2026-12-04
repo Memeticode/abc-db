@@ -40,7 +40,7 @@ public sealed partial class SqlServerSqlDbController : ISqlDbController
             // CREATE SCHEMA must be the only statement in its batch, so it runs through EXEC.
             $"IF SCHEMA_ID(N'{Unquoted(c.Schema)}') IS NULL EXEC(N'CREATE SCHEMA {Quote(c.Schema)}')",
             cancellationToken),
-        CreateTableCommand c => RunAsync(CreateTableSql(c.Table), cancellationToken),
+        CreateTableCommand c => CreateTableAsync(c.Table, cancellationToken),
         AlterTableCommand c => AlterTableAsync(c, cancellationToken),
         BatchCommand c => ExecuteBatchAsync(c, cancellationToken),
         CreateOrReplaceViewCommand c => RunAsync(
@@ -50,8 +50,8 @@ public sealed partial class SqlServerSqlDbController : ISqlDbController
         CreateOrReplaceFunctionCommand c => CreateOrReplaceFunctionAsync(c.Function, cancellationToken),
         DropObjectCommand c => RunAsync($"DROP {KindKeyword(c.Kind)} IF EXISTS {Quote(c.Name)}", cancellationToken),
         ExecuteProcedureCommand c => RunAsync($"EXEC {Quote(c.Procedure)}", cancellationToken),
-        GenerateCreateTableProcedureCommand c => CreateOrReplaceProcedureAsync(
-            c.Procedure, [], CreateTableSql(c.Table) + ";", cancellationToken),
+        GenerateCreateTableProcedureCommand c => GenerateCreateTableProcedureAsync(
+            c.Procedure, c.Table, cancellationToken),
         GenerateDropTableProcedureCommand c => CreateOrReplaceProcedureAsync(
             c.Procedure, [], $"DROP TABLE IF EXISTS {Quote(c.Table)};", cancellationToken),
         _ => throw new NotSupportedException(
@@ -104,18 +104,72 @@ public sealed partial class SqlServerSqlDbController : ISqlDbController
         _ => throw new NotSupportedException($"The SQL Server engine does not support object kind '{kind}'."),
     };
 
-    private static string CreateTableSql(SqlTable table)
+    private async Task CreateTableAsync(SqlTable table, CancellationToken cancellationToken)
+    {
+        var statements = CreateTableStatements(table);
+        await CheckForeignKeysAsync(table, referencedTablesMustExist: true, cancellationToken);
+        await RunInTransactionAsync(statements, cancellationToken);
+    }
+
+    private async Task GenerateCreateTableProcedureAsync(
+        SqlObjectName procedure, SqlTable table, CancellationToken cancellationToken)
+    {
+        var statements = CreateTableStatements(table);
+        // The referenced tables may be created later, as long as they exist when the procedure runs.
+        await CheckForeignKeysAsync(table, referencedTablesMustExist: false, cancellationToken);
+        await CreateOrReplaceProcedureAsync(procedure, [], string.Join(";\n", statements) + ";", cancellationToken);
+    }
+
+    /// <summary>Checks each foreign key of a table against the table it refers to.</summary>
+    private async Task CheckForeignKeysAsync(
+        SqlTable table, bool referencedTablesMustExist, CancellationToken cancellationToken)
+    {
+        foreach (var foreignKey in table.ForeignKeys)
+        {
+            var referenced = foreignKey.ReferencedTable == table.Name
+                ? table
+                : await GetTableAsync(foreignKey.ReferencedTable, cancellationToken);
+            if (referenced is not null)
+            {
+                SqlForeignKeyRules.CheckReference(table, foreignKey, referenced);
+            }
+            else if (referencedTablesMustExist)
+            {
+                throw new InvalidOperationException(
+                    $"Cannot create table {table.Name.Schema}.{table.Name.Name} because its foreign key " +
+                    $"'{foreignKey.Name}' refers to table {foreignKey.ReferencedTable.Schema}." +
+                    $"{foreignKey.ReferencedTable.Name}, which does not exist.");
+            }
+        }
+
+        await SqlForeignKeyRules.CheckCascadePathsAsync(table, name => GetTableAsync(name, cancellationToken));
+    }
+
+    /// <summary>The statements that create a table and then each of its indexes.</summary>
+    private static List<string> CreateTableStatements(SqlTable table)
     {
         if (table.Columns.Count == 0)
         {
             throw new ArgumentException($"Table {table.Name.Schema}.{table.Name.Name} has no columns.");
         }
 
+        SqlIndexRules.Check(table);
+        SqlForeignKeyRules.Check(table);
+
+        // A column an index is ordered by needs an indexable size, just like a key column. So does
+        // a foreign key column: SQL Server wants it to be the same size as the column it refers
+        // to, which is itself part of a key or a unique index.
+        var indexed = table.Indexes
+            .SelectMany(index => index.KeyColumns.Select(key => key.Column))
+            .Concat(table.ForeignKeys.SelectMany(foreignKey => foreignKey.Columns))
+            .Concat(table.KeyColumns)
+            .ToHashSet();
+
         var parts = table.Columns
             .Select(column =>
             {
                 var isKey = table.KeyColumns.Contains(column.Name);
-                var type = TypeName(column.DataKind, isKey);
+                var type = TypeName(column.DataKind, indexed.Contains(column.Name));
                 return $"{Quote(column.Name)} {type} {(column.IsNullable && !isKey ? "NULL" : "NOT NULL")}";
             })
             .ToList();
@@ -125,7 +179,27 @@ public sealed partial class SqlServerSqlDbController : ISqlDbController
             parts.Add($"PRIMARY KEY ({string.Join(", ", table.KeyColumns.Select(Quote))})");
         }
 
-        return $"CREATE TABLE {Quote(table.Name)} ({string.Join(", ", parts)})";
+        parts.AddRange(table.ForeignKeys.Select(foreignKey =>
+            $"CONSTRAINT {Quote(foreignKey.Name)} FOREIGN KEY ({string.Join(", ", foreignKey.Columns.Select(Quote))}) " +
+            $"REFERENCES {Quote(foreignKey.ReferencedTable)} " +
+            $"({string.Join(", ", foreignKey.ReferencedColumns.Select(Quote))})" +
+            (foreignKey.OnDelete is SqlForeignKeyAction.Cascade ? " ON DELETE CASCADE" : "")));
+
+        var statements = new List<string> { $"CREATE TABLE {Quote(table.Name)} ({string.Join(", ", parts)})" };
+        statements.AddRange(table.Indexes.Select(index => CreateIndexSql(table.Name, index)));
+        return statements;
+    }
+
+    private static string CreateIndexSql(SqlObjectName table, SqlIndex index)
+    {
+        // SQL Server already sorts null as the smallest value and counts null as a value in a unique index.
+        var keys = index.KeyColumns.Select(key => $"{Quote(key.Column)} {(key.Descending ? "DESC" : "ASC")}");
+        var include = index.IncludedColumns.Count > 0
+            ? $" INCLUDE ({string.Join(", ", index.IncludedColumns.Select(Quote))})"
+            : "";
+
+        return $"CREATE {(index.IsUnique ? "UNIQUE " : "")}NONCLUSTERED INDEX {Quote(index.Name)} " +
+               $"ON {Quote(table)} ({string.Join(", ", keys)}){include}";
     }
 
     private static string ParameterList(IReadOnlyList<SqlRoutineParameter> parameters) => string.Join(
@@ -211,6 +285,20 @@ public sealed partial class SqlServerSqlDbController : ISqlDbController
                 $"Cannot drop key columns of {label}: {string.Join(", ", keys.Select(column => column.Name))}.");
         }
 
+        // Engines disagree on what dropping such a column does: one refuses, another silently
+        // drops the index or foreign key with it. So it is refused everywhere.
+        var inUse = table.Indexes
+            .SelectMany(index => index.KeyColumns.Select(key => key.Column).Concat(index.IncludedColumns))
+            .Concat(table.ForeignKeys.SelectMany(foreignKey => foreignKey.Columns))
+            .ToHashSet();
+        var used = command.DropColumns.Where(inUse.Contains).ToList();
+        if (used.Count > 0)
+        {
+            throw new InvalidOperationException(
+                $"Cannot drop columns of {label} that an index or foreign key uses: " +
+                $"{string.Join(", ", used.Select(column => column.Name))}.");
+        }
+
         // An added column always allows null: the rows already there have no value for it.
         // SQL Server needs one statement to add and another to drop, so both run in one transaction.
         var name = Quote(command.Table);
@@ -274,6 +362,8 @@ public sealed partial class SqlServerSqlDbController : ISqlDbController
             Name = name,
             Columns = await GetColumnsAsync(name, TableTypes, cancellationToken),
             KeyColumns = await GetKeyColumnsAsync(name, cancellationToken),
+            Indexes = await GetIndexesAsync(name, cancellationToken),
+            ForeignKeys = await GetForeignKeysAsync(name, cancellationToken),
         };
     }
 
@@ -311,6 +401,110 @@ public sealed partial class SqlServerSqlDbController : ISqlDbController
             cancellationToken,
             ("schema", name.Schema),
             ("name", name.Name));
+    }
+
+    /// <summary>One column of a foreign key, as the system catalog describes it.</summary>
+    private sealed record CatalogForeignKeyColumn(
+        string ForeignKey, SqlObjectName ReferencedTable, string Column, string ReferencedColumn, bool Cascades);
+
+    /// <summary>
+    /// The foreign keys of a table in name order, leaving out the ones <see cref="SqlForeignKey"/>
+    /// cannot describe.
+    /// </summary>
+    private async Task<List<SqlForeignKey>> GetForeignKeysAsync(
+        SqlObjectName name, CancellationToken cancellationToken)
+    {
+        // Left out here: foreign keys that do anything on delete but refuse or cascade, that do
+        // anything at all on update, are disabled, or were added without checking the rows
+        // already there. Delete action 0 is NO ACTION and 1 is CASCADE.
+        var columns = await ReadAsync(
+            """
+            SELECT fk.name, rs.name, ro.name, c.name, rc.name,
+                   CAST(CASE WHEN fk.delete_referential_action = 1 THEN 1 ELSE 0 END AS bit)
+            FROM sys.foreign_keys fk
+            JOIN sys.objects o ON o.object_id = fk.parent_object_id
+            JOIN sys.schemas s ON s.schema_id = o.schema_id
+            JOIN sys.objects ro ON ro.object_id = fk.referenced_object_id
+            JOIN sys.schemas rs ON rs.schema_id = ro.schema_id
+            JOIN sys.foreign_key_columns fkc ON fkc.constraint_object_id = fk.object_id
+            JOIN sys.columns c ON c.object_id = fkc.parent_object_id AND c.column_id = fkc.parent_column_id
+            JOIN sys.columns rc ON rc.object_id = fkc.referenced_object_id AND rc.column_id = fkc.referenced_column_id
+            WHERE s.name = @schema AND o.name = @name
+              AND fk.delete_referential_action IN (0, 1) AND fk.update_referential_action = 0
+              AND fk.is_disabled = 0 AND fk.is_not_trusted = 0
+            ORDER BY fk.object_id, fkc.constraint_column_id
+            """,
+            reader => new CatalogForeignKeyColumn(
+                reader.GetString(0),
+                new SqlObjectName(reader.GetString(1), reader.GetString(2)),
+                reader.GetString(3),
+                reader.GetString(4),
+                reader.GetBoolean(5)),
+            cancellationToken,
+            ("schema", name.Schema),
+            ("name", name.Name));
+
+        return columns
+            .GroupBy(column => column.ForeignKey)
+            .Select(foreignKey => new SqlForeignKey
+            {
+                Name = foreignKey.Key,
+                Columns = foreignKey.Select(column => new SqlColumnName(column.Column)).ToList(),
+                ReferencedTable = foreignKey.First().ReferencedTable,
+                ReferencedColumns = foreignKey.Select(column => new SqlColumnName(column.ReferencedColumn)).ToList(),
+                OnDelete = foreignKey.First().Cascades ? SqlForeignKeyAction.Cascade : SqlForeignKeyAction.NoAction,
+            })
+            .OrderBy(foreignKey => foreignKey.Name, StringComparer.Ordinal)
+            .ToList();
+    }
+
+    /// <summary>One column of an index, as the system catalog describes it.</summary>
+    private sealed record CatalogIndexColumn(
+        string Index, bool IsUnique, string Column, bool IsDescending, bool IsIncluded);
+
+    /// <summary>
+    /// The secondary indexes of a table in name order, leaving out the ones <see cref="SqlIndex"/>
+    /// cannot describe.
+    /// </summary>
+    private async Task<List<SqlIndex>> GetIndexesAsync(SqlObjectName name, CancellationToken cancellationToken)
+    {
+        // Index type 2 is a nonclustered rowstore index. Left out: the key's index, indexes that
+        // back a unique constraint, filtered indexes, and clustered, columnstore, and other kinds.
+        var columns = await ReadAsync(
+            """
+            SELECT i.name, i.is_unique, c.name, ic.is_descending_key, ic.is_included_column
+            FROM sys.indexes i
+            JOIN sys.objects o ON o.object_id = i.object_id
+            JOIN sys.schemas s ON s.schema_id = o.schema_id
+            JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
+            JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
+            WHERE s.name = @schema AND o.name = @name AND o.type = 'U'
+              AND i.type = 2 AND i.is_primary_key = 0 AND i.is_unique_constraint = 0
+              AND i.has_filter = 0 AND i.is_hypothetical = 0
+            ORDER BY i.index_id, ic.is_included_column, ic.key_ordinal, ic.index_column_id
+            """,
+            reader => new CatalogIndexColumn(
+                reader.GetString(0), reader.GetBoolean(1), reader.GetString(2),
+                reader.GetBoolean(3), reader.GetBoolean(4)),
+            cancellationToken,
+            ("schema", name.Schema),
+            ("name", name.Name));
+
+        return columns
+            .GroupBy(column => column.Index)
+            .Select(index => new SqlIndex
+            {
+                Name = index.Key,
+                KeyColumns = index.Where(column => !column.IsIncluded)
+                    .Select(column => new SqlSort(new SqlColumnName(column.Column), column.IsDescending))
+                    .ToList(),
+                IncludedColumns = index.Where(column => column.IsIncluded)
+                    .Select(column => new SqlColumnName(column.Column))
+                    .ToList(),
+                IsUnique = index.First().IsUnique,
+            })
+            .OrderBy(index => index.Name, StringComparer.Ordinal)
+            .ToList();
     }
 
     /// <summary>A column as the system catalog describes it, before its type is mapped to a data kind.</summary>

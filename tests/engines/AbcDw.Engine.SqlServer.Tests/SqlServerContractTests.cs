@@ -9,6 +9,10 @@ public sealed class SqlServerSchemaTests(SqlServerFixture sqlServer) : SchemaCon
 
 public sealed class SqlServerTableTests(SqlServerFixture sqlServer) : TableContractTests(sqlServer);
 
+public sealed class SqlServerIndexTests(SqlServerFixture sqlServer) : IndexContractTests(sqlServer);
+
+public sealed class SqlServerForeignKeyTests(SqlServerFixture sqlServer) : ForeignKeyContractTests(sqlServer);
+
 public sealed class SqlServerViewTests(SqlServerFixture sqlServer) : ViewContractTests(sqlServer);
 
 public sealed class SqlServerRoutineTests(SqlServerFixture sqlServer) : RoutineContractTests(sqlServer);

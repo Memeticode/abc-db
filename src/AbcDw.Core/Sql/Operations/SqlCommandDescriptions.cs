@@ -7,7 +7,8 @@ public static class SqlCommandDescriptions
     public static string Describe(ISqlCommand command) => command switch
     {
         CreateSchemaCommand c => $"Create schema {c.Schema} if it does not exist",
-        CreateTableCommand c => $"Create table {Name(c.Table.Name)} with columns {Columns(c.Table.Columns)}",
+        CreateTableCommand c =>
+            $"Create table {Name(c.Table.Name)} with columns {Columns(c.Table.Columns)}{Extras(c.Table)}",
         AlterTableCommand c => $"Alter table {Name(c.Table)}: {Changes(c)}",
         CreateOrReplaceViewCommand c => $"Create or replace view {Name(c.View.Name)}",
         CreateOrReplaceProcedureCommand c => $"Create or replace procedure {Name(c.Procedure.Name)}",
@@ -16,7 +17,7 @@ public static class SqlCommandDescriptions
         ExecuteProcedureCommand c => $"Run procedure {Name(c.Procedure)}",
         GenerateCreateTableProcedureCommand c =>
             $"Create or replace procedure {Name(c.Procedure)}, which creates table {Name(c.Table.Name)} " +
-            $"with columns {Columns(c.Table.Columns)}",
+            $"with columns {Columns(c.Table.Columns)}{Extras(c.Table)}",
         GenerateDropTableProcedureCommand c =>
             $"Create or replace procedure {Name(c.Procedure)}, which drops table {Name(c.Table)}",
         BatchCommand c => $"Run {c.Flatten().Count} commands as one unit",
@@ -28,6 +29,18 @@ public static class SqlCommandDescriptions
 
     private static string Columns(IEnumerable<SqlColumn> columns) =>
         string.Join(", ", columns.Select(column => column.Name.Name));
+
+    /// <summary>The indexes and foreign keys of a table, or nothing when it has neither.</summary>
+    private static string Extras(SqlTable table)
+    {
+        var indexes = table.Indexes.Count > 0
+            ? $" and indexes {string.Join(", ", table.Indexes.Select(index => index.Name))}"
+            : "";
+        var foreignKeys = table.ForeignKeys.Count > 0
+            ? $" and foreign keys {string.Join(", ", table.ForeignKeys.Select(foreignKey => foreignKey.Name))}"
+            : "";
+        return indexes + foreignKeys;
+    }
 
     private static string Changes(AlterTableCommand command)
     {

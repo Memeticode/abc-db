@@ -23,6 +23,9 @@ public abstract class SqlEngineFixture : IAsyncLifetime
     public abstract Task InsertRowsAsync(
         SqlObjectName table, IReadOnlyList<string> columns, params object?[][] rows);
 
+    /// <summary>Deletes every row of a table directly, without going through the controller.</summary>
+    public abstract Task DeleteRowsAsync(SqlObjectName table);
+
     /// <summary>
     /// Creates a table with an <c>id</c> column (<see cref="SqlDataKind.Int64"/>) and an
     /// <c>outline</c> column of a type that no <see cref="SqlDataKind"/> represents,

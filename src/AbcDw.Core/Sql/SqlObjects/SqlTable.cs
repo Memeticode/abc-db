@@ -13,4 +13,16 @@ public sealed class SqlTable : SqlObject
 
     /// <summary>The columns that uniquely identify a row, in key order. Empty when the table has no key.</summary>
     public IReadOnlyList<SqlColumnName> KeyColumns { get; init; } = [];
+
+    /// <summary>
+    /// The table's secondary indexes. Read from the database, they come in name order, and
+    /// indexes that <see cref="SqlIndex"/> cannot describe, such as filtered ones, are left out.
+    /// </summary>
+    public IReadOnlyList<SqlIndex> Indexes { get; init; } = [];
+
+    /// <summary>
+    /// The table's foreign keys. Read from the database, they come in name order, and foreign
+    /// keys that <see cref="SqlForeignKey"/> cannot describe, such as deferrable ones, are left out.
+    /// </summary>
+    public IReadOnlyList<SqlForeignKey> ForeignKeys { get; init; } = [];
 }
