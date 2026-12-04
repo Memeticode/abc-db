@@ -170,13 +170,14 @@ public sealed class ReferenceDataController(ISqlDbController sql)
     }
 
     /// <summary>
-    /// Reads the changes that were made to one row of a reference, oldest first, as rows of
-    /// its audit table: the columns of <see cref="ReferenceDataAudit"/>, then the reference's own.
+    /// Reads the changes that were made to one row of a reference, as rows of its audit table:
+    /// the columns of <see cref="ReferenceDataAudit"/>, then the reference's own.
     /// </summary>
     /// <param name="id">The reference's ID.</param>
     /// <param name="key">A value for each key column of the reference.</param>
     /// <param name="limit">The most changes to return, from 1 to <see cref="GetRowsQuery.MaxLimit"/>.</param>
     /// <param name="offset">How many changes to skip before the first one returned.</param>
+    /// <param name="newestFirst">True to read the latest change first. By default the oldest comes first.</param>
     /// <param name="context">Who is reading and why, or null when that is not known.</param>
     /// <param name="cancellationToken">Cancels the read.</param>
     /// <exception cref="InvalidOperationException">The reference does not exist.</exception>
@@ -186,6 +187,7 @@ public sealed class ReferenceDataController(ISqlDbController sql)
         IReadOnlyList<SqlColumnValue> key,
         int limit = GetRowsQuery.MaxLimit,
         int offset = 0,
+        bool newestFirst = false,
         SqlContext? context = null,
         CancellationToken cancellationToken = default)
     {
@@ -206,7 +208,38 @@ public sealed class ReferenceDataController(ISqlDbController sql)
                 Filters = key
                     .Select(value => new SqlFilter(value.Column, SqlFilterOperator.Equal, value.Value))
                     .ToArray(),
-                Sorts = [new SqlSort(ReferenceDataAudit.EventIdColumn)],
+                Sorts = [new SqlSort(ReferenceDataAudit.EventIdColumn, newestFirst)],
+            },
+            context,
+            cancellationToken);
+    }
+
+    /// <summary>
+    /// Reads the changes that were made to the rows of a reference, as rows of its audit table:
+    /// the columns of <see cref="ReferenceDataAudit"/>, then the reference's own.
+    /// </summary>
+    /// <param name="id">The reference's ID.</param>
+    /// <param name="limit">The most changes to return, from 1 to <see cref="GetRowsQuery.MaxLimit"/>.</param>
+    /// <param name="offset">How many changes to skip before the first one returned.</param>
+    /// <param name="newestFirst">True to read the latest change first. By default the oldest comes first.</param>
+    /// <param name="context">Who is reading and why, or null when that is not known.</param>
+    /// <param name="cancellationToken">Cancels the read.</param>
+    /// <exception cref="InvalidOperationException">The reference does not exist.</exception>
+    public async Task<SqlRowSet> GetChangesAsync(
+        string id,
+        int limit = GetRowsQuery.MaxLimit,
+        int offset = 0,
+        bool newestFirst = false,
+        SqlContext? context = null,
+        CancellationToken cancellationToken = default)
+    {
+        var reference = await GetAsync(id, context, cancellationToken)
+            ?? throw new InvalidOperationException($"Reference '{id}' does not exist.");
+
+        return await sql.QueryAsync(
+            new GetRowsQuery(reference.AuditTable, limit, offset)
+            {
+                Sorts = [new SqlSort(ReferenceDataAudit.EventIdColumn, newestFirst)],
             },
             context,
             cancellationToken);

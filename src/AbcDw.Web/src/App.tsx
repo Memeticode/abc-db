@@ -1,0 +1,59 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { BrowserRouter, Link, Navigate, Route, Routes } from 'react-router'
+import { ApiError } from './api/client'
+import { EmptyState } from './components/Feedback'
+import { ReferenceDataPage } from './features/referenceData/ReferenceDataPage'
+import { ReferenceDetail } from './features/referenceData/ReferenceDetail'
+import { FeatureNav } from './shell/FeatureNav'
+
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      // What the server refused once it will refuse again. Only a failure to get an answer
+      // at all is worth another try.
+      retry: (failures, error) =>
+        failures < 2 && !(error instanceof ApiError && error.status >= 400 && error.status < 500),
+      staleTime: 5_000,
+    },
+  },
+})
+
+/**
+ * The shell of the application: the features on the left, and the page of the feature the
+ * address names on the right. A new feature is an entry in FeatureNav and a route here.
+ */
+export function App() {
+  return (
+    <QueryClientProvider client={queryClient}>
+      <BrowserRouter>
+        <div className="app">
+          <FeatureNav />
+          <main className="app-main">
+            <Routes>
+              <Route index element={<Navigate to="/reference-data" replace />} />
+              <Route path="reference-data" element={<ReferenceDataPage />}>
+                <Route
+                  index
+                  element={
+                    <EmptyState title="No reference selected">
+                      Pick a reference on the left to see and change its rows, or create a new one.
+                    </EmptyState>
+                  }
+                />
+                <Route path=":id" element={<ReferenceDetail />} />
+              </Route>
+              <Route
+                path="*"
+                element={
+                  <EmptyState title="There is no such page">
+                    <Link to="/reference-data">Go to Reference Data</Link>
+                  </EmptyState>
+                }
+              />
+            </Routes>
+          </main>
+        </div>
+      </BrowserRouter>
+    </QueryClientProvider>
+  )
+}

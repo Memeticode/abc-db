@@ -59,6 +59,38 @@ The import design uses linked servers on SQL Server or foreign tables on Postgre
 | **System Engineer** | Author the ontology and SQL views, map business concepts to outputs, run refreshes, and trace failures. |
 | **Consumer** | Find business definitions, inspect lineage and freshness, and preview or query authorized data through AbcDw, SQL, or BI tools. |
 
+## Running it locally
+
+You need the .NET 10 SDK, Node.js 22 or later, and Docker.
+
+```sh
+# 1. Start a PostgreSQL database for development (port 54329 on this machine only).
+docker compose -f .dev/docker-compose.yml up -d
+
+# 2. Build the front end into the host.
+cd src/AbcDw.Web
+npm install
+npm run build
+cd ../..
+
+# 3. Run the host, then open http://localhost:5080
+dotnet run --project src/AbcDw.Host
+```
+
+The host reads two settings: `AbcDw:Engine` (`Postgres` or `SqlServer`) and the connection string `AbcDwData`. In development they come from `src/AbcDw.Host/appsettings.Development.json`, which points at the database above. There is no sign-in yet: every change is recorded under the name `test_user_no_auth`, so do not expose the host beyond your own machine.
+
+To work on the front end, keep the host running and start the development server with `npm run dev` in `src/AbcDw.Web`. It serves the pages on http://localhost:5173, reloads them as you edit, and passes API requests on to the host.
+
+| Project | What it is |
+| --- | --- |
+| `src/AbcDw.Core` | The SQL model, the reference-data model, and the catalog definitions. |
+| `src/engines` | The PostgreSQL and SQL Server implementations of the SQL model. |
+| `src/AbcDw.Server` | The HTTP API, under `/api`. It works on either engine. |
+| `src/AbcDw.Host` | The runnable application: it picks the engine, and serves the API and the front end. |
+| `src/AbcDw.Web` | The front end, written in React and TypeScript. |
+
+Run the tests with `dotnet test --solution AbcDw.slnx`. They start their own databases in Docker.
+
 ## Project status
 
-Both SQL providers support transactional batches, preview, indexes, foreign keys, and table triggers. Reference-data management, the transformation controller, refresh scheduling, and the host are planned. The first end-to-end milestone is to import sales orders, refresh a downstream transformation, and browse the mapped **Sales Order** population on both engines.
+Both SQL providers support transactional batches, preview, indexes, foreign keys, and table triggers. Reference data can be managed through the web UI and the API: creating references, changing their columns and rows, and reading the history of every change. Sign-in, the transformation controller, and refresh scheduling are planned. The first end-to-end milestone is to import sales orders, refresh a downstream transformation, and browse the mapped **Sales Order** population on both engines.

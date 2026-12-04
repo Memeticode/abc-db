@@ -1,0 +1,53 @@
+using System.Data.Common;
+using Microsoft.AspNetCore.Http;
+
+namespace AbcDw.Server;
+
+/// <summary>Turns the exceptions of the SQL model into HTTP error responses.</summary>
+/// <remarks>
+/// Every error is a problem details document (RFC 9457) whose <c>detail</c> is the message to
+/// show the user. The status tells the kind of error apart:
+/// 400 for a request that is not valid, 404 for something that does not exist, and 409 for a
+/// request that is valid but that the database, as it is now, refuses.
+/// </remarks>
+internal static class ApiErrors
+{
+    /// <summary>Runs an endpoint and answers with a problem when it throws an error the API knows.</summary>
+    public static async ValueTask<object?> Filter(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
+    {
+        try
+        {
+            return await next(context);
+        }
+        catch (Exception error) when (ToProblem(error) is { } problem)
+        {
+            return problem;
+        }
+    }
+
+    /// <summary>The response for a thing that does not exist.</summary>
+    public static IResult NotFound(string detail) =>
+        Results.Problem(statusCode: StatusCodes.Status404NotFound, title: "Not found", detail: detail);
+
+    /// <summary>The response for a request that is not valid.</summary>
+    public static IResult BadRequest(string detail) =>
+        Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "The request is not valid", detail: detail);
+
+    private static IResult? ToProblem(Exception error) => error switch
+    {
+        // The request breaks a rule of the model, whatever the database holds.
+        ArgumentException or NotSupportedException or FormatException => BadRequest(error.Message),
+
+        // A batch was undone. The reason is the failure of one of its commands.
+        SqlBatchException batch => Conflict(batch.Failure.Reason),
+
+        // The model or the database refuses the request as things are now: something already
+        // exists, a row is referred to, a key is repeated, a row is no longer there.
+        InvalidOperationException or DbException => Conflict(error.Message),
+
+        _ => null,
+    };
+
+    private static IResult Conflict(string detail) => Results.Problem(
+        statusCode: StatusCodes.Status409Conflict, title: "The change could not be made", detail: detail);
+}

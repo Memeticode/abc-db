@@ -1,6 +1,8 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/AbcDw.Core/AbcDw.Core.csproj" />
+    <Project Path="src/AbcDw.Host/AbcDw.Host.csproj" />
+    <Project Path="src/AbcDw.Server/AbcDw.Server.csproj" />
   </Folder>
   <Folder Name="/src/engines/">
     <Project Path="src/engines/AbcDw.Engine.Postgres/AbcDw.Engine.Postgres.csproj" />
@@ -13,5 +15,6 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/AbcDw.Core.Tests/AbcDw.Core.Tests.csproj" />
+    <Project Path="tests/AbcDw.Server.Tests/AbcDw.Server.Tests.csproj" />
   </Folder>
 </Solution>

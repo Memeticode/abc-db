@@ -1,0 +1,188 @@
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useId, useState, type FormEvent } from 'react'
+import { createReference, dataKinds, queryKeys, type DataKind } from '../../api/references'
+import { Dialog } from '../../components/Dialog'
+import { ErrorNote } from '../../components/Feedback'
+import { PlusIcon, TrashIcon } from '../../components/icons'
+
+/** A column as it is typed into the form. */
+interface ColumnDraft {
+  /** Tells the rows of the form apart while their names are still being typed. */
+  draftId: number
+  name: string
+  dataKind: DataKind
+  isKey: boolean
+  isNullable: boolean
+}
+
+interface NewReferenceDialogProps {
+  onClose: () => void
+  /** Called with the new reference's ID once it has been created. */
+  onCreated: (id: string) => void
+}
+
+/** Asks for the ID, columns, and key of a new reference, and creates it. */
+export function NewReferenceDialog({ onClose, onCreated }: NewReferenceDialogProps) {
+  const queryClient = useQueryClient()
+  const formId = useId()
+  const [id, setId] = useState('')
+  const [nextDraftId, setNextDraftId] = useState(1)
+  const [columns, setColumns] = useState<ColumnDraft[]>([
+    { draftId: 0, name: '', dataKind: 'String', isKey: true, isNullable: false },
+  ])
+
+  const create = useMutation({
+    mutationFn: () =>
+      createReference({
+        id: id.trim(),
+        columns: columns.map((column) => ({
+          name: column.name.trim(),
+          dataKind: column.dataKind,
+          // A key column never allows null.
+          isNullable: !column.isKey && column.isNullable,
+        })),
+        keyColumns: columns.filter((column) => column.isKey).map((column) => column.name.trim()),
+      }),
+    onSuccess: async (reference) => {
+      await queryClient.invalidateQueries({ queryKey: queryKeys.references, exact: true })
+      onCreated(reference.id)
+    },
+  })
+
+  const update = (draftId: number, change: Partial<ColumnDraft>) =>
+    setColumns((current) => current.map((column) => (column.draftId === draftId ? { ...column, ...change } : column)))
+
+  const addColumn = () => {
+    setColumns((current) => [
+      ...current,
+      { draftId: nextDraftId, name: '', dataKind: 'String', isKey: false, isNullable: true },
+    ])
+    setNextDraftId(nextDraftId + 1)
+  }
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    create.mutate()
+  }
+
+  return (
+    <Dialog title="New reference" onClose={onClose} wide>
+      <form className="dialog-form" onSubmit={submit} noValidate>
+        <div className="dialog-body">
+          <div className="field">
+            <label htmlFor={`${formId}-id`}>ID</label>
+            <input
+              id={`${formId}-id`}
+              type="text"
+              className="mono"
+              value={id}
+              autoFocus
+              autoComplete="off"
+              spellCheck={false}
+              aria-describedby={`${formId}-id-hint`}
+              onChange={(event) => setId(event.target.value)}
+            />
+            <p className="field-hint" id={`${formId}-id-hint`}>
+              Letters, digits, and single underscores, up to 40 characters. The ID names the table, so it
+              cannot be changed later.
+            </p>
+          </div>
+
+          <fieldset className="column-drafts">
+            <legend>Columns</legend>
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Name</th>
+                  <th scope="col">Kind of value</th>
+                  <th scope="col">Key</th>
+                  <th scope="col">Allows null</th>
+                  <th scope="col">
+                    <span className="visually-hidden">Remove</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {columns.map((column, index) => (
+                  <tr key={column.draftId}>
+                    <td>
+                      <input
+                        type="text"
+                        className="mono"
+                        aria-label={`Name of column ${index + 1}`}
+                        value={column.name}
+                        autoComplete="off"
+                        spellCheck={false}
+                        onChange={(event) => update(column.draftId, { name: event.target.value })}
+                      />
+                    </td>
+                    <td>
+                      <select
+                        aria-label={`Kind of value of column ${index + 1}`}
+                        value={column.dataKind}
+                        onChange={(event) => update(column.draftId, { dataKind: event.target.value as DataKind })}
+                      >
+                        {dataKinds.map((kind) => (
+                          <option key={kind} value={kind}>
+                            {kind}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td className="check">
+                      <input
+                        type="checkbox"
+                        aria-label={`Column ${index + 1} is part of the key`}
+                        checked={column.isKey}
+                        onChange={(event) => update(column.draftId, { isKey: event.target.checked })}
+                      />
+                    </td>
+                    <td className="check">
+                      <input
+                        type="checkbox"
+                        aria-label={`Column ${index + 1} allows null`}
+                        checked={!column.isKey && column.isNullable}
+                        disabled={column.isKey}
+                        onChange={(event) => update(column.draftId, { isNullable: event.target.checked })}
+                      />
+                    </td>
+                    <td>
+                      <button
+                        type="button"
+                        className="icon-button"
+                        aria-label={`Remove column ${index + 1}`}
+                        disabled={columns.length === 1}
+                        onClick={() => setColumns(columns.filter((other) => other.draftId !== column.draftId))}
+                      >
+                        <TrashIcon />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <button type="button" className="button small" onClick={addColumn}>
+              <PlusIcon />
+              Add column
+            </button>
+            <p className="field-hint">
+              The key columns together tell one row from another. A reference needs at least one, and the
+              history of each row is kept by its key.
+            </p>
+          </fieldset>
+
+          {create.isError && <ErrorNote error={create.error} />}
+        </div>
+
+        <footer className="dialog-footer">
+          <button type="button" className="button" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="submit" className="button primary" disabled={create.isPending}>
+            {create.isPending ? 'Creating…' : 'Create reference'}
+          </button>
+        </footer>
+      </form>
+    </Dialog>
+  )
+}

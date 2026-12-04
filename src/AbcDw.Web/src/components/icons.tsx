@@ -1,0 +1,106 @@
+import type { ReactNode } from 'react'
+
+// Small line icons. Each is decoration: the control it sits in carries the label.
+
+function Icon({ children, size = 16 }: { children: ReactNode; size?: number }) {
+  return (
+    <svg
+      className="icon"
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      {children}
+    </svg>
+  )
+}
+
+export const TableIcon = () => (
+  <Icon>
+    <rect x="2" y="2.5" width="12" height="11" rx="1.5" />
+    <path d="M2 6.5h12M2 10h12M6.5 6.5v7" />
+  </Icon>
+)
+
+export const UserIcon = () => (
+  <Icon>
+    <circle cx="8" cy="5.5" r="2.5" />
+    <path d="M3 13.5c.6-2.4 2.5-3.5 5-3.5s4.4 1.1 5 3.5" />
+  </Icon>
+)
+
+export const PlusIcon = () => (
+  <Icon>
+    <path d="M8 3v10M3 8h10" />
+  </Icon>
+)
+
+export const SearchIcon = () => (
+  <Icon>
+    <circle cx="7" cy="7" r="4.25" />
+    <path d="m10.25 10.25 3.25 3.25" />
+  </Icon>
+)
+
+export const CloseIcon = () => (
+  <Icon>
+    <path d="m4 4 8 8M12 4l-8 8" />
+  </Icon>
+)
+
+export const PencilIcon = () => (
+  <Icon>
+    <path d="M10.5 2.75 13.25 5.5 5.5 13.25 2.5 13.5l.25-3z" />
+  </Icon>
+)
+
+export const TrashIcon = () => (
+  <Icon>
+    <path d="M2.5 4.5h11M6 4.5V3h4v1.5M4 4.5l.6 8.5h6.8l.6-8.5M6.75 7v4M9.25 7v4" />
+  </Icon>
+)
+
+export const HistoryIcon = () => (
+  <Icon>
+    <path d="M2.5 8a5.5 5.5 0 1 0 1.7-4" />
+    <path d="M2.25 2.5v2.25H4.5M8 5v3.25l2 1.25" />
+  </Icon>
+)
+
+export const KeyIcon = () => (
+  <Icon size={13}>
+    <circle cx="5" cy="11" r="2.75" />
+    <path d="m7 9 6-6M10.5 5.5l2 2M12.5 3.5l1 1" />
+  </Icon>
+)
+
+export const ArrowUpIcon = () => (
+  <Icon size={12}>
+    <path d="M8 13V3M4 7l4-4 4 4" />
+  </Icon>
+)
+
+export const ArrowDownIcon = () => (
+  <Icon size={12}>
+    <path d="M8 3v10M4 9l4 4 4-4" />
+  </Icon>
+)
+
+export const ChevronLeftIcon = () => (
+  <Icon>
+    <path d="m10 3-5 5 5 5" />
+  </Icon>
+)
+
+export const ChevronRightIcon = () => (
+  <Icon>
+    <path d="m6 3 5 5-5 5" />
+  </Icon>
+)

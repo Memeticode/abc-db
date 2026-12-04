@@ -1,0 +1,29 @@
+# A warehouse database for development on this machine only.
+#
+#   docker compose -f .dev/docker-compose.yml up -d      start it
+#   docker compose -f .dev/docker-compose.yml down -v    stop it and throw its data away
+#
+# The host's appsettings.Development.json points at it. The password is for this throwaway
+# container and must not be used anywhere else.
+name: abcdw-dev
+
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: abcdw_data
+      POSTGRES_USER: abcdw
+      POSTGRES_PASSWORD: abcdw_dev_only
+    ports:
+      # Bound to this machine only, on a port that a local PostgreSQL is unlikely to use.
+      - "127.0.0.1:54329:5432"
+    volumes:
+      - abcdw-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U abcdw -d abcdw_data"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  abcdw-data:

@@ -1,0 +1,1082 @@
+/*
+  The look of the whole application. The colours are named once here and switch with the
+  system's light or dark setting. Sections follow the screen: the shell, the list pane, the
+  reference view, tables, forms, dialogs, and the small pieces they share.
+*/
+
+:root {
+  color-scheme: light dark;
+
+  --bg: #f5f6f8;
+  --surface: #ffffff;
+  --surface-raised: #f0f2f5;
+  --border: #dde1e7;
+  --text: #1b1e23;
+  --muted: #5b6471;
+  --accent: #3b5bdb;
+  --accent-text: #ffffff;
+  --accent-soft: #e8edff;
+  --danger: #c22727;
+  --danger-soft: #fdeaea;
+  --ok: #24713a;
+  --ok-soft: #dff5e4;
+  --warn: #8a5300;
+  --warn-soft: #fdf0cf;
+  --shadow: 0 18px 50px rgb(15 20 30 / 0.28);
+
+  /* The feature navigation is dark in both settings, so the application is recognisable. */
+  --nav-bg: #14171c;
+  --nav-text: #b9c2ce;
+  --nav-hover: #1f242b;
+  --nav-active: #2a3039;
+  --nav-border: #2a2f37;
+
+  --font: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --mono: ui-monospace, 'Cascadia Code', 'Cascadia Mono', Consolas, 'Liberation Mono', monospace;
+  --radius: 6px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0f1114;
+    --surface: #171a1f;
+    --surface-raised: #1f2329;
+    --border: #2d333b;
+    --text: #e7eaee;
+    --muted: #9aa4b1;
+    --accent: #8ba0ff;
+    --accent-text: #0c0f16;
+    --accent-soft: #20294a;
+    --danger: #ff8f8f;
+    --danger-soft: #3a1c1c;
+    --ok: #7ad68d;
+    --ok-soft: #173221;
+    --warn: #f0c060;
+    --warn-soft: #3a2d10;
+    --shadow: 0 18px 50px rgb(0 0 0 / 0.6);
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+
+a {
+  color: var(--accent);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.mono {
+  font-family: var(--mono);
+  font-size: 0.95em;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.pad {
+  padding: 16px 20px;
+}
+
+.icon {
+  flex: none;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* The shell: the features on the left, the page of one feature on the right. */
+
+.app {
+  display: grid;
+  grid-template-columns: 208px minmax(0, 1fr);
+  height: 100%;
+}
+
+.feature-nav {
+  display: flex;
+  flex-direction: column;
+  padding: 12px 8px;
+  background: var(--nav-bg);
+  color: var(--nav-text);
+}
+
+.feature-nav .brand {
+  padding: 6px 10px 18px;
+  color: #ffffff;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.feature-nav ul {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.feature-nav a {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  color: inherit;
+  text-decoration: none;
+}
+
+.feature-nav a:hover {
+  background: var(--nav-hover);
+  color: #ffffff;
+}
+
+.feature-nav a.active {
+  background: var(--nav-active);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.feature-nav :focus-visible {
+  outline-color: #ffffff;
+}
+
+.nav-user {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: auto;
+  padding: 12px 10px 4px;
+  border-top: 1px solid var(--nav-border);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.app-main {
+  min-width: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+/* A feature with a list on the left and the chosen item beside it. */
+
+.split {
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr);
+  height: 100%;
+}
+
+.split-main {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.list-pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-right: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.list-pane-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 14px 14px 10px;
+}
+
+.list-pane-header h1 {
+  font-size: 15px;
+}
+
+.list-pane-empty {
+  padding: 8px 14px;
+  color: var(--muted);
+}
+
+.search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 14px 8px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--muted);
+}
+
+.search:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* The label draws the box, so the field inside it has none of its own. */
+.search input[type='search'] {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 0;
+  border: none;
+  outline: none;
+  background: none;
+}
+
+.reference-list {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 0 8px 12px;
+  overflow: auto;
+  list-style: none;
+}
+
+.reference-list a {
+  display: block;
+  padding: 6px 8px;
+  border-radius: var(--radius);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 13px;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.reference-list a:hover {
+  background: var(--surface-raised);
+}
+
+.reference-list a.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* One reference: its heading, its tabs, and the tab that is open filling the rest. */
+
+.detail {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: var(--surface);
+}
+
+.detail-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 20px 12px;
+}
+
+.detail-header h1 {
+  font-size: 20px;
+  overflow-wrap: anywhere;
+}
+
+.detail-header p {
+  margin-top: 2px;
+  font-size: 13px;
+}
+
+.tabs {
+  display: flex;
+  gap: 4px;
+  padding: 0 20px;
+  border-bottom: 1px solid var(--border);
+}
+
+.tabs a {
+  margin-bottom: -1px;
+  padding: 8px 12px;
+  border-bottom: 2px solid transparent;
+  color: var(--muted);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.tabs a:hover {
+  color: var(--text);
+}
+
+.tabs a.active {
+  border-bottom-color: var(--accent);
+  color: var(--accent);
+}
+
+.tab-content {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* While a tab has nothing to show yet, its message fills the space, so what is below stays put. */
+.tab-content > .loading,
+.tab-content > .pad {
+  flex: 1;
+}
+
+.tab-content.scroll {
+  gap: 16px;
+  padding: 16px 20px;
+  overflow: auto;
+  background: var(--bg);
+}
+
+.toolbar {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 20px;
+}
+
+.panel {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.add-column {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+  padding: 14px 16px;
+  overflow: visible;
+}
+
+.add-column h2 {
+  flex-basis: 100%;
+  font-size: 14px;
+}
+
+.add-column .field {
+  margin: 0;
+}
+
+/* Filters. */
+
+.filter-bar {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.filter-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.filter-form input {
+  width: 180px;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px 2px 10px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  font-size: 13px;
+}
+
+.chip button {
+  display: inline-flex;
+  padding: 3px;
+  border: none;
+  border-radius: 999px;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+
+.chip button:hover {
+  background: rgb(127 127 127 / 0.25);
+}
+
+/* Tables of rows. */
+
+.table-wrap {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border-top: 1px solid var(--border);
+}
+
+/* A page that is being replaced is dimmed until the new one arrives. */
+.table-wrap.stale {
+  opacity: 0.6;
+}
+
+.grid {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 13px;
+}
+
+.grid th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 0;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-raised);
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.grid.plain th {
+  position: static;
+}
+
+.th-button,
+.th-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 8px 12px;
+}
+
+.th-button {
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.th-button:hover:not(:disabled) {
+  background: rgb(127 127 127 / 0.14);
+}
+
+.th-button:disabled {
+  cursor: default;
+}
+
+.th-button:focus-visible {
+  outline-offset: -2px;
+}
+
+.th-kind {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+/* The heading of a column of numbers sits over its values, which are aligned to the right. */
+.grid th.num .th-button,
+.grid th.num .th-label {
+  justify-content: flex-end;
+}
+
+.grid td {
+  max-width: 340px;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.grid tbody tr:hover td {
+  background: var(--surface-raised);
+}
+
+.grid td.num {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.null {
+  color: var(--muted);
+  font-style: italic;
+}
+
+/* The buttons of a row stay in view however wide the table is. */
+.grid .actions {
+  position: sticky;
+  right: 0;
+  width: 1%;
+  padding: 2px 8px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.grid th.actions {
+  z-index: 2;
+}
+
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 8px 20px;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.pager-range {
+  margin-right: auto;
+}
+
+.pager-size {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pager-size select {
+  padding: 3px 6px;
+}
+
+/* Buttons. */
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.button:hover:not(:disabled) {
+  background: var(--surface-raised);
+}
+
+.button.small {
+  padding: 4px 9px;
+}
+
+.button.primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.button.primary:hover:not(:disabled) {
+  background: var(--accent);
+  filter: brightness(1.08);
+}
+
+.button.danger {
+  color: var(--danger);
+}
+
+.button.danger.solid {
+  border-color: var(--danger);
+  background: var(--danger);
+  color: var(--surface);
+}
+
+.button.danger.solid:hover:not(:disabled) {
+  background: var(--danger);
+  filter: brightness(1.08);
+}
+
+.button:disabled,
+.icon-button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.icon-button:hover:not(:disabled) {
+  background: rgb(127 127 127 / 0.18);
+  color: var(--text);
+}
+
+.icon-button.danger:hover:not(:disabled) {
+  color: var(--danger);
+}
+
+.link-button {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-size: 13px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+/* Form fields. */
+
+input[type='text'],
+input[type='search'],
+input[type='date'],
+input[type='time'],
+input[type='datetime-local'],
+select,
+textarea {
+  padding: 6px 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+}
+
+textarea {
+  resize: vertical;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--muted);
+  font-style: italic;
+  opacity: 0.8;
+}
+
+[aria-invalid='true'] {
+  border-color: var(--danger);
+}
+
+.field {
+  display: grid;
+  gap: 4px;
+  margin-bottom: 14px;
+}
+
+.field label {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.field label .icon {
+  align-self: center;
+}
+
+.field-kind {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.field-hint {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.field-error {
+  color: var(--danger);
+  font-size: 12px;
+}
+
+.comment-field {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+.column-drafts {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+  margin: 0 0 14px;
+  padding: 0;
+  border: none;
+}
+
+.column-drafts legend {
+  padding: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.column-drafts table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.column-drafts th {
+  padding: 4px 6px 4px 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+  text-align: left;
+}
+
+.column-drafts td {
+  padding: 3px 6px 3px 0;
+}
+
+.column-drafts td.check {
+  text-align: center;
+}
+
+.column-drafts td input[type='text'],
+.column-drafts td select {
+  width: 100%;
+}
+
+/* Dialogs: a box in the middle of the window, or a panel along its right edge. */
+
+.dialog {
+  flex-direction: column;
+  width: min(520px, calc(100vw - 32px));
+  max-height: calc(100vh - 48px);
+  padding: 0;
+  border: none;
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow);
+}
+
+.dialog[open] {
+  display: flex;
+}
+
+.dialog.wide {
+  width: min(720px, calc(100vw - 32px));
+}
+
+.dialog.side {
+  width: min(460px, 100vw);
+  height: 100vh;
+  max-height: 100vh;
+  margin: 0 0 0 auto;
+  border-radius: 0;
+}
+
+.dialog::backdrop {
+  background: rgb(10 13 18 / 0.5);
+}
+
+.dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 14px 14px 20px;
+  border-bottom: 1px solid var(--border);
+}
+
+.dialog-header h2 {
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+
+.dialog-form {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.dialog-body {
+  flex: 1;
+  min-height: 0;
+  padding: 18px 20px;
+  overflow: auto;
+}
+
+.dialog-body > p {
+  margin-bottom: 14px;
+}
+
+.dialog-body h3 {
+  margin: 4px 0 6px;
+  font-size: 13px;
+}
+
+.dialog-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 20px;
+  border-top: 1px solid var(--border);
+}
+
+.steps {
+  display: grid;
+  gap: 4px;
+  margin: 0 0 12px;
+  padding-left: 22px;
+}
+
+.sql {
+  margin-bottom: 14px;
+}
+
+.sql summary {
+  color: var(--accent);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.sql pre {
+  max-height: 260px;
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+  font-family: var(--mono);
+  font-size: 12px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* The history of a row. */
+
+.timeline {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.timeline > li {
+  padding: 0 0 18px 16px;
+  border-left: 2px solid var(--border);
+}
+
+.timeline > li:last-child {
+  padding-bottom: 4px;
+}
+
+.timeline-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.timeline-comment {
+  margin-top: 6px;
+  padding: 6px 10px;
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.timeline .muted {
+  margin-top: 6px;
+  font-size: 13px;
+}
+
+.timeline-head .muted {
+  margin-top: 0;
+}
+
+.values {
+  display: grid;
+  gap: 2px;
+  margin: 8px 0 0;
+  font-size: 13px;
+}
+
+.values > div {
+  display: grid;
+  grid-template-columns: minmax(90px, 32%) minmax(0, 1fr);
+  gap: 10px;
+}
+
+.values dt {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.values dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.values .old {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
+.badge {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--surface-raised);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.badge.event-created {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.badge.event-updated {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.badge.event-deleted {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.badge.event-undeleted {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+/* Messages. */
+
+.loading {
+  padding: 16px 20px;
+  color: var(--muted);
+}
+
+.note {
+  margin-bottom: 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+  font-size: 13px;
+}
+
+.note.error {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  border-color: var(--danger);
+  background: var(--danger-soft);
+  color: var(--danger);
+  overflow-wrap: anywhere;
+}
+
+.empty-state {
+  display: grid;
+  gap: 10px;
+  justify-items: center;
+  align-content: center;
+  flex: 1;
+  height: 100%;
+  min-height: 180px;
+  padding: 32px 24px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.empty-state h2 {
+  color: var(--text);
+  font-size: 16px;
+}
+
+.empty-state-body {
+  max-width: 44ch;
+}
+
+/* On a narrow window the feature navigation shrinks to its icons. */
+
+@media (max-width: 900px) {
+  .app {
+    grid-template-columns: 52px minmax(0, 1fr);
+  }
+
+  .feature-nav .brand,
+  .feature-nav a span,
+  .nav-user span {
+    display: none;
+  }
+
+  .feature-nav a,
+  .nav-user {
+    justify-content: center;
+  }
+
+  .split {
+    grid-template-columns: 200px minmax(0, 1fr);
+  }
+}

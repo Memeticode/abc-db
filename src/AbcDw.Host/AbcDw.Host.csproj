@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>AbcDw.Host</RootNamespace>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\AbcDw.Core\AbcDw.Core.csproj" />
+    <ProjectReference Include="..\AbcDw.Server\AbcDw.Server.csproj" />
+    <ProjectReference Include="..\engines\AbcDw.Engine.Postgres\AbcDw.Engine.Postgres.csproj" />
+    <ProjectReference Include="..\engines\AbcDw.Engine.SqlServer\AbcDw.Engine.SqlServer.csproj" />
+  </ItemGroup>
+
+</Project>

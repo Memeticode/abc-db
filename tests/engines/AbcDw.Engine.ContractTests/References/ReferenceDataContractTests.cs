@@ -398,6 +398,32 @@ public abstract class ReferenceDataContractTests(SqlEngineFixture engine) : SqlC
             audit.Rows.Select(row => row.ToArray()).OrderBy(row => (string)row[1]!, StringComparer.Ordinal).ToArray());
     }
 
+    [Fact]
+    public async Task ChangesCanBeReadNewestFirstForOneRowAndForTheWholeReference()
+    {
+        var countries = await CreateCountriesAsync();
+        await InsertAsync(countries, ["NO", "Norge"]);
+        await InsertAsync(countries, ["SE", "Sweden"]);
+        await SetLabelAsync(countries, "NO", "Norway");
+        await DeleteAsync(countries, "SE");
+        SqlColumnValue[] norway = [new SqlColumnValue(new("code"), "NO")];
+
+        var history = await References.GetRowHistoryAsync(countries.Id, norway, newestFirst: true);
+        var latest = await References.GetRowHistoryAsync(countries.Id, norway, limit: 1, newestFirst: true);
+        var all = await References.GetChangesAsync(countries.Id);
+        var allNewestFirst = await References.GetChangesAsync(countries.Id, limit: 3, newestFirst: true);
+
+        Assert.Equal(new object?[] { "updated", "created" }, history.Rows.Select(row => row[1]).ToArray());
+        Assert.Equal("updated", Assert.Single(latest.Rows)[1]);
+        Assert.Equal(2, latest.TotalRowCount);
+        Assert.Equal(
+            new object?[] { "created", "created", "updated", "deleted" }, all.Rows.Select(row => row[1]).ToArray());
+        Assert.Equal(
+            new object?[] { "deleted", "updated", "created" }, allNewestFirst.Rows.Select(row => row[1]).ToArray());
+        Assert.Equal(4, allNewestFirst.TotalRowCount);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => References.GetChangesAsync(Unique("ref")));
+    }
+
     // Changing columns
 
     [Fact]
