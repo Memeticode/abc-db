@@ -1,96 +1,82 @@
 using System.Data;
+using System.Data.Common;
 using System.Globalization;
-using Npgsql;
-using NpgsqlTypes;
-using static AbcDw.Engine.Postgres.PostgresSql;
 
 namespace AbcDw.Engine.Postgres;
 
-// Reading rows from tables and views.
+// Reading and changing rows.
 public sealed partial class PostgresSqlDbController
 {
     /// <summary>Tables, partitioned tables, views, materialized views, and foreign tables.</summary>
     private static readonly string[] ReadableKinds = ["r", "p", "v", "m", "f"];
 
-    /// <summary>A filter value waiting to be attached to a command as a typed parameter.</summary>
-    private sealed record FilterValue(string Name, NpgsqlDbType Type, object Value);
+    /// <summary>PostgreSQL takes at most 65,535 parameters in one statement; this leaves room to spare.</summary>
+    protected override int MaxParametersPerStatement => 60000;
 
-    private async Task<SqlRowSet> GetRowsAsync(GetRowsQuery query, CancellationToken cancellationToken)
+    protected override Task<List<SqlCatalogColumn>> GetReadableColumnsAsync(
+        SqlObjectName source, CancellationToken cancellationToken) =>
+        GetCatalogColumnsAsync(source, ReadableKinds, cancellationToken);
+
+    // PostgreSQL puts null last by default. Null sorts as the smallest value in ABCDw, so
+    // where nulls go is pinned.
+    protected override string SortSql(SqlSort sort) =>
+        $"{Quote(sort.Column)} {(sort.Descending ? "DESC NULLS LAST" : "ASC NULLS FIRST")}";
+
+    protected override string TextMatchSql(string column, string parameter) =>
+        $"{column} ILIKE @{parameter} ESCAPE '\\'";
+
+    /// <summary>Escapes the characters that have a special meaning in a LIKE pattern.</summary>
+    protected override string EscapeLike(string text) =>
+        text.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_");
+
+    protected override string UpsertSql(SqlTable table, IReadOnlyList<SqlColumnName> columns, string values)
     {
-        var sourceLabel = $"{query.Source.Schema}.{query.Source.Name}";
-        var catalogColumns = await GetCatalogColumnsAsync(query.Source, ReadableKinds, cancellationToken);
-        if (catalogColumns.Count == 0)
-        {
-            throw new InvalidOperationException($"Cannot read rows because {sourceLabel} does not exist.");
-        }
+        // EXCLUDED is the row that could not be added because its key is already there.
+        var assignments = columns
+            .Where(column => !table.KeyColumns.Contains(column))
+            .Select(column => $"{Quote(column)} = EXCLUDED.{Quote(column)}")
+            .ToList();
+        var onConflict =
+            $"ON CONFLICT ({string.Join(", ", table.KeyColumns.Select(Quote))}) " +
+            (assignments.Count > 0 ? $"DO UPDATE SET {string.Join(", ", assignments)}" : "DO NOTHING");
 
-        // Only columns the query names have to map to a data kind, so a table with an
-        // unsupported column can still be read by leaving that column out.
-        var byName = catalogColumns.ToDictionary(column => column.Name, StringComparer.Ordinal);
-        SqlColumn Resolve(SqlColumnName name) => byName.TryGetValue(name.Name ?? "", out var column)
-            ? ToColumn(query.Source, column)
-            : throw new ArgumentException($"{sourceLabel} has no column named '{name.Name}'.");
+        return $"INSERT INTO {Quote(table.Name)} ({string.Join(", ", columns.Select(Quote))}) VALUES {values} {onConflict}";
+    }
 
-        var columns = query.Columns.Count > 0
-            ? query.Columns.Select(Resolve).ToList()
-            : catalogColumns.Select(column => ToColumn(query.Source, column)).ToList();
-
-        var values = new List<FilterValue>();
-        var conditions = query.Filters.Select(filter => Condition(filter, Resolve(filter.Column), values)).ToList();
-        var where = conditions.Count > 0 ? $" WHERE {string.Join(" AND ", conditions)}" : "";
-
-        var orderings = new List<string>();
-        var ordered = new HashSet<SqlColumnName>();
-        foreach (var sort in query.Sorts)
-        {
-            var column = Resolve(sort.Column);
-            SqlRowRules.CheckSort(column);
-            if (ordered.Add(sort.Column))
-            {
-                // Pin where nulls go, so every engine orders them the same way.
-                orderings.Add($"{Quote(sort.Column)} {(sort.Descending ? "DESC NULLS LAST" : "ASC NULLS FIRST")}");
-            }
-        }
-
-        foreach (var key in await GetKeyColumnsAsync(query.Source, cancellationToken))
-        {
-            if (ordered.Add(key))
-            {
-                orderings.Add($"{Quote(key)} ASC");
-            }
-        }
-
-        var from = Quote(query.Source);
-        var orderBy = orderings.Count > 0 ? $" ORDER BY {string.Join(", ", orderings)}" : "";
-        var countSql = $"SELECT count(*) FROM {from}{where}";
+    protected override async Task<SqlRowSet> ReadRowsAsync(SqlRowsRead read, CancellationToken cancellationToken)
+    {
+        var from = Quote(read.Source);
+        var orderBy = read.Orderings.Count > 0 ? $" ORDER BY {string.Join(", ", read.Orderings)}" : "";
+        var countSql = $"SELECT count(*) FROM {from}{read.Where}";
         var rowsSql =
-            $"SELECT {string.Join(", ", columns.Select(column => Quote(column.Name)))} FROM {from}{where}{orderBy} " +
-            $"LIMIT {query.Limit.ToString(CultureInfo.InvariantCulture)} " +
-            $"OFFSET {query.Offset.ToString(CultureInfo.InvariantCulture)}";
+            $"SELECT {string.Join(", ", read.Columns.Select(column => Quote(column.Name)))} " +
+            $"FROM {from}{read.Where}{orderBy} " +
+            $"LIMIT {read.Limit.ToString(CultureInfo.InvariantCulture)} " +
+            $"OFFSET {read.Offset.ToString(CultureInfo.InvariantCulture)}";
 
         // One snapshot for both statements, so the total always matches the page.
-        await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken);
+        await using var connection = await OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(
             IsolationLevel.RepeatableRead, cancellationToken);
 
         long total;
-        await using (var count = new NpgsqlCommand(countSql, connection, transaction))
+        await using (var count = CreateCommand(connection, transaction, countSql))
         {
-            AddParameters(count, values);
+            AddParameters(count, read.Values);
             total = (long)(await count.ExecuteScalarAsync(cancellationToken))!;
         }
 
         var rows = new List<IReadOnlyList<object?>>();
-        await using (var select = new NpgsqlCommand(rowsSql, connection, transaction))
+        await using (var select = CreateCommand(connection, transaction, rowsSql))
         {
-            AddParameters(select, values);
+            AddParameters(select, read.Values);
             await using var reader = await select.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))
             {
-                var row = new object?[columns.Count];
-                for (var i = 0; i < columns.Count; i++)
+                var row = new object?[read.Columns.Count];
+                for (var i = 0; i < read.Columns.Count; i++)
                 {
-                    row[i] = reader.IsDBNull(i) ? null : ReadValue(reader, i, columns[i].DataKind);
+                    row[i] = reader.IsDBNull(i) ? null : ReadValue(reader, i, read.Columns[i].DataKind);
                 }
 
                 rows.Add(row);
@@ -98,83 +84,10 @@ public sealed partial class PostgresSqlDbController
         }
 
         await transaction.CommitAsync(cancellationToken);
-        return new SqlRowSet { Columns = columns, Rows = rows, TotalRowCount = total };
+        return new SqlRowSet { Columns = read.Columns, Rows = rows, TotalRowCount = total };
     }
 
-    private static void AddParameters(NpgsqlCommand command, List<FilterValue> values)
-    {
-        foreach (var value in values)
-        {
-            command.Parameters.Add(new NpgsqlParameter(value.Name, value.Type) { Value = value.Value });
-        }
-    }
-
-    /// <summary>Builds the SQL for one filter and records its value as a parameter.</summary>
-    private static string Condition(SqlFilter filter, SqlColumn column, List<FilterValue> values)
-    {
-        var name = Quote(column.Name);
-        var kind = column.DataKind;
-
-        if (filter.Operator == SqlFilterOperator.IsNull)
-        {
-            return $"{name} IS NULL";
-        }
-
-        if (filter.Operator == SqlFilterOperator.IsNotNull)
-        {
-            return $"{name} IS NOT NULL";
-        }
-
-        var value = SqlRowRules.CheckFilter(filter, column)!;
-        var parameter = $"p{values.Count}";
-
-        switch (filter.Operator)
-        {
-            case SqlFilterOperator.Contains:
-                values.Add(new FilterValue(parameter, NpgsqlDbType.Text, $"%{EscapeLike((string)value)}%"));
-                return $"{name} ILIKE @{parameter} ESCAPE '\\'";
-            case SqlFilterOperator.StartsWith:
-                values.Add(new FilterValue(parameter, NpgsqlDbType.Text, $"{EscapeLike((string)value)}%"));
-                return $"{name} ILIKE @{parameter} ESCAPE '\\'";
-        }
-
-        values.Add(new FilterValue(parameter, DbType(kind), value));
-        var comparison = filter.Operator switch
-        {
-            SqlFilterOperator.Equal => "=",
-            // IS DISTINCT FROM also matches rows where the column is null.
-            SqlFilterOperator.NotEqual => "IS DISTINCT FROM",
-            SqlFilterOperator.LessThan => "<",
-            SqlFilterOperator.LessThanOrEqual => "<=",
-            SqlFilterOperator.GreaterThan => ">",
-            _ => ">=",
-        };
-        return $"{name} {comparison} @{parameter}";
-    }
-
-    /// <summary>Escapes the characters that have a special meaning in a LIKE pattern.</summary>
-    private static string EscapeLike(string text) =>
-        text.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_");
-
-    private static NpgsqlDbType DbType(SqlDataKind kind) => kind switch
-    {
-        SqlDataKind.Boolean => NpgsqlDbType.Boolean,
-        SqlDataKind.Int16 => NpgsqlDbType.Smallint,
-        SqlDataKind.Int32 => NpgsqlDbType.Integer,
-        SqlDataKind.Int64 => NpgsqlDbType.Bigint,
-        SqlDataKind.Float32 => NpgsqlDbType.Real,
-        SqlDataKind.Float64 => NpgsqlDbType.Double,
-        SqlDataKind.Decimal => NpgsqlDbType.Numeric,
-        SqlDataKind.String => NpgsqlDbType.Text,
-        SqlDataKind.Uuid => NpgsqlDbType.Uuid,
-        SqlDataKind.Date => NpgsqlDbType.Date,
-        SqlDataKind.Time => NpgsqlDbType.Time,
-        SqlDataKind.DateTime => NpgsqlDbType.Timestamp,
-        SqlDataKind.DateTimeOffset => NpgsqlDbType.TimestampTz,
-        _ => throw new NotSupportedException($"Columns holding {kind} values cannot be compared to a value."),
-    };
-
-    private static object ReadValue(NpgsqlDataReader reader, int ordinal, SqlDataKind kind) => kind switch
+    private static object ReadValue(DbDataReader reader, int ordinal, SqlDataKind kind) => kind switch
     {
         SqlDataKind.Boolean => reader.GetBoolean(ordinal),
         SqlDataKind.Int16 => reader.GetInt16(ordinal),

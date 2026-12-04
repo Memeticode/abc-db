@@ -1,0 +1,144 @@
+using Microsoft.Data.SqlClient;
+using static AbcDw.Engine.SqlServer.SqlServerSql;
+
+namespace AbcDw.Engine.SqlServer;
+
+// Procedures and functions.
+public sealed partial class SqlServerSqlDbController
+{
+    /// <summary>The object exists but with a type that ALTER cannot convert, such as scalar to table function.</summary>
+    private const int IncompatibleObjectType = 2010;
+
+    private string ParameterList(IReadOnlyList<SqlRoutineParameter> parameters) => string.Join(
+        ", ", parameters.Select(parameter => $"@{Unquoted(parameter.Name)} {TypeName(parameter.DataKind)}"));
+
+    protected override Task CreateOrReplaceProcedureAsync(SqlProcedure procedure, CancellationToken cancellationToken)
+    {
+        return RunAsync(
+            $"CREATE OR ALTER PROCEDURE {Quote(procedure.Name)} {ParameterList(procedure.Parameters)}" +
+            $"{BodyStart}{ProcedureOpen}{procedure.Definition.Trim()}{ProcedureClose}",
+            cancellationToken);
+    }
+
+    protected override async Task CreateOrReplaceFunctionCoreAsync(SqlFunction function, CancellationToken cancellationToken)
+    {
+        string returns, open, close;
+        if (function.ReturnColumns.Count > 0)
+        {
+            // An inline table function. SQL Server takes the column names and types from the query.
+            (returns, open, close) = ("TABLE", TableFunctionOpen, TableFunctionClose);
+        }
+        else if (function.ReturnKind is { } kind)
+        {
+            (returns, open, close) = (TypeName(kind), ScalarFunctionOpen, ScalarFunctionClose);
+        }
+        else
+        {
+            throw new ArgumentException($"Function {Label(function.Name)} needs a return kind or return columns.");
+        }
+
+        var name = Quote(function.Name);
+        var create =
+            $"FUNCTION {name} ({ParameterList(function.Parameters)}) RETURNS {returns}" +
+            $"{BodyStart}{open}{function.Definition.Trim()}{close}";
+
+        // SQL Server cannot turn a scalar function into a table function in place, or back.
+        if (!await TryRunAsync(
+                $"CREATE OR ALTER {create}",
+                e => e is SqlException { Number: IncompatibleObjectType },
+                cancellationToken))
+        {
+            await RunInTransactionAsync([$"DROP FUNCTION {name}", $"CREATE {create}"], cancellationToken);
+        }
+    }
+
+    protected override string ExecuteProcedureSql(SqlObjectName procedure) => $"EXEC {Quote(procedure)}";
+
+    protected override async Task<SqlProcedure?> GetProcedureAsync(SqlObjectName name, CancellationToken cancellationToken)
+    {
+        var definition = await GetDefinitionAsync(name, ProcedureTypes, cancellationToken);
+        if (definition is null)
+        {
+            return null;
+        }
+
+        return new SqlProcedure
+        {
+            Name = name,
+            Parameters = await GetParametersAsync(name, cancellationToken),
+            Definition = Body(definition, ProcedureOpen, ProcedureClose),
+        };
+    }
+
+    protected override async Task<SqlFunction?> GetFunctionAsync(SqlObjectName name, CancellationToken cancellationToken)
+    {
+        var definition = await GetDefinitionAsync(name, FunctionTypes, cancellationToken);
+        if (definition is null)
+        {
+            return null;
+        }
+
+        var parameters = await GetParametersAsync(name, cancellationToken);
+        if (await ObjectExistsAsync(name, TableFunctionTypes, cancellationToken))
+        {
+            return new SqlFunction
+            {
+                Name = name,
+                Parameters = parameters,
+                ReturnColumns = await GetColumnsAsync(name, TableFunctionTypes, cancellationToken),
+                Definition = Body(definition, TableFunctionOpen, TableFunctionClose),
+            };
+        }
+
+        // A scalar function's return value is recorded as parameter 0.
+        var returnTypes = await ReadAsync(
+            RoutineParametersSql + " AND p.parameter_id = 0",
+            reader => reader.GetString(1),
+            cancellationToken,
+            ("schema", name.Schema),
+            ("name", name.Name));
+
+        return new SqlFunction
+        {
+            Name = name,
+            Parameters = parameters,
+            ReturnKind = DataKindOf(returnTypes.Single(), $"The return value of {name.Schema}.{name.Name}"),
+            Definition = Body(definition, ScalarFunctionOpen, ScalarFunctionClose),
+        };
+    }
+
+    private const string RoutineParametersSql =
+        """
+        SELECT p.name, TYPE_NAME(p.system_type_id), p.is_output, p.parameter_id
+        FROM sys.parameters p
+        JOIN sys.objects o ON o.object_id = p.object_id
+        JOIN sys.schemas s ON s.schema_id = o.schema_id
+        WHERE s.name = @schema AND o.name = @name
+        """;
+
+    private async Task<List<SqlRoutineParameter>> GetParametersAsync(
+        SqlObjectName name, CancellationToken cancellationToken)
+    {
+        var owner = $"{name.Schema}.{name.Name}";
+        return await ReadAsync(
+            RoutineParametersSql + " AND p.parameter_id > 0 ORDER BY p.parameter_id",
+            reader =>
+            {
+                var parameter = reader.GetString(0).TrimStart('@');
+                if (reader.GetBoolean(2))
+                {
+                    throw new NotSupportedException(
+                        $"Parameter {parameter} of {owner} is an OUTPUT parameter, which ABCDw does not support.");
+                }
+
+                return new SqlRoutineParameter
+                {
+                    Name = parameter,
+                    DataKind = DataKindOf(reader.GetString(1), $"Parameter {parameter} of {owner}"),
+                };
+            },
+            cancellationToken,
+            ("schema", name.Schema),
+            ("name", name.Name));
+    }
+}

@@ -33,36 +33,12 @@ public sealed partial class PostgresSqlDbController
         new(SqlTriggerEvents.Delete, "__delete", "DELETE", "OLD TABLE AS deleted"),
     ];
 
-    private async Task CreateOrReplaceTriggerAsync(SqlTrigger trigger, CancellationToken cancellationToken)
+    protected override async Task CreateOrReplaceTriggerCoreAsync(SqlTrigger trigger, CancellationToken cancellationToken)
     {
-        SqlTriggerRules.Check(trigger);
-
-        var label = $"{trigger.Name.Schema}.{trigger.Name.Name}";
         var function = Quote(trigger.Name);
         var table = Quote(trigger.Table);
         // Quoting checks each name's length, so a trigger name too long for its suffix is refused here.
         var triggerNames = TriggerParts.ToDictionary(part => part, part => Quote(trigger.Name.Name + part.Suffix));
-
-        if (!await ObjectExistsAsync(trigger.Table, SqlObjectKind.Table, cancellationToken))
-        {
-            throw new InvalidOperationException(
-                $"Cannot create trigger {label} because table {trigger.Table.Schema}.{trigger.Table.Name} does not exist.");
-        }
-
-        var existing = await GetTriggerAsync(trigger.Name, cancellationToken);
-        if (existing is not null && existing.Table != trigger.Table)
-        {
-            throw new InvalidOperationException(
-                $"Cannot create trigger {label} on table {trigger.Table.Schema}.{trigger.Table.Name} because a " +
-                $"trigger of that name already exists on table {existing.Table.Schema}.{existing.Table.Name}.");
-        }
-
-        // CREATE OR REPLACE would silently overwrite an ordinary function of the same name.
-        if (await RoutineExistsAsync(trigger.Name, isTriggerFunction: false, cancellationToken))
-        {
-            throw new InvalidOperationException(
-                $"Cannot create trigger {label} because a function or procedure already has that name.");
-        }
 
         var statements = trigger.Definition.Trim();
         if (!statements.EndsWith(';'))
@@ -88,35 +64,9 @@ public sealed partial class PostgresSqlDbController
         await RunInTransactionAsync(sql, cancellationToken);
     }
 
-    private async Task DropObjectAsync(DropObjectCommand command, CancellationToken cancellationToken)
-    {
-        var name = Quote(command.Name);
-        switch (command.Kind)
-        {
-            case SqlObjectKind.Trigger:
-                // Dropping the trigger function takes its triggers with it.
-                if (await RoutineExistsAsync(command.Name, isTriggerFunction: true, cancellationToken))
-                {
-                    await RunAsync($"DROP FUNCTION {name}() CASCADE", cancellationToken);
-                }
-
-                break;
-
-            case SqlObjectKind.Table:
-                // PostgreSQL drops a table's triggers with it but leaves their functions behind.
-                var functions = await GetTriggerFunctionsAsync(command.Name, cancellationToken);
-                var statements = functions
-                    .Select(function => $"DROP FUNCTION IF EXISTS {Quote(function)}()")
-                    .Prepend($"DROP TABLE IF EXISTS {name}")
-                    .ToList();
-                await RunInTransactionAsync(statements, cancellationToken);
-                break;
-
-            default:
-                await RunAsync($"DROP {KindKeyword(command.Kind)} IF EXISTS {name}", cancellationToken);
-                break;
-        }
-    }
+    // CREATE OR REPLACE would silently overwrite an ordinary function of the same name.
+    protected override Task<bool> RoutineHasNameAsync(SqlObjectName name, CancellationToken cancellationToken) =>
+        RoutineExistsAsync(name, isTriggerFunction: false, cancellationToken);
 
     /// <summary>The trigger functions behind the triggers that this engine created on a table.</summary>
     private Task<List<SqlObjectName>> GetTriggerFunctionsAsync(SqlObjectName table, CancellationToken cancellationToken)
@@ -184,7 +134,7 @@ public sealed partial class PostgresSqlDbController
             ("name", name.Name));
     }
 
-    private async Task<SqlTrigger?> GetTriggerAsync(SqlObjectName name, CancellationToken cancellationToken)
+    protected override async Task<SqlTrigger?> GetTriggerAsync(SqlObjectName name, CancellationToken cancellationToken)
     {
         var rows = await GetTriggerRowsAsync(name, cancellationToken);
         if (rows.Count == 0)

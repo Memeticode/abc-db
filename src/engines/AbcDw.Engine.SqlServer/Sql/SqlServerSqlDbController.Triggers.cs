@@ -1,50 +1,23 @@
-using static AbcDw.Engine.SqlServer.SqlServerSql;
-
 namespace AbcDw.Engine.SqlServer;
 
 // Triggers. A SQL Server AFTER trigger already runs once per statement and reads the changed
 // rows from the inserted and deleted tables, so one SqlTrigger is one SQL Server trigger.
 public sealed partial class SqlServerSqlDbController
 {
-    private static readonly string[] TriggerTypes = ["TR"];
-
-    private async Task CreateOrReplaceTriggerAsync(SqlTrigger trigger, CancellationToken cancellationToken)
+    protected override Task CreateOrReplaceTriggerCoreAsync(SqlTrigger trigger, CancellationToken cancellationToken)
     {
-        SqlTriggerRules.Check(trigger);
-
-        var label = $"{trigger.Name.Schema}.{trigger.Name.Name}";
-        var name = Quote(trigger.Name);
-        var table = Quote(trigger.Table);
-
-        if (!await ObjectExistsAsync(trigger.Table, TableTypes, cancellationToken))
-        {
-            throw new InvalidOperationException(
-                $"Cannot create trigger {label} because table {trigger.Table.Schema}.{trigger.Table.Name} does not exist.");
-        }
-
-        var existing = await GetTriggerAsync(trigger.Name, cancellationToken);
-        if (existing is not null && existing.Table != trigger.Table)
-        {
-            throw new InvalidOperationException(
-                $"Cannot create trigger {label} on table {trigger.Table.Schema}.{trigger.Table.Name} because a " +
-                $"trigger of that name already exists on table {existing.Table.Schema}.{existing.Table.Name}.");
-        }
-
-        if (await ObjectExistsAsync(trigger.Name, [.. ProcedureTypes, .. FunctionTypes], cancellationToken))
-        {
-            throw new InvalidOperationException(
-                $"Cannot create trigger {label} because a function or procedure already has that name.");
-        }
-
         var events = string.Join(
             ", ", SqlTriggerRules.Split(trigger.Events).Select(single => single.ToString().ToUpperInvariant()));
-        await RunAsync(
-            $"CREATE OR ALTER TRIGGER {name} ON {table} AFTER {events}" +
+        return RunAsync(
+            $"CREATE OR ALTER TRIGGER {Quote(trigger.Name)} ON {Quote(trigger.Table)} AFTER {events}" +
             $"{BodyStart}{ProcedureOpen}{trigger.Definition.Trim()}{ProcedureClose}",
             cancellationToken);
     }
 
-    private async Task<SqlTrigger?> GetTriggerAsync(SqlObjectName name, CancellationToken cancellationToken)
+    protected override Task<bool> RoutineHasNameAsync(SqlObjectName name, CancellationToken cancellationToken) =>
+        ObjectExistsAsync(name, [.. ProcedureTypes, .. FunctionTypes], cancellationToken);
+
+    protected override async Task<SqlTrigger?> GetTriggerAsync(SqlObjectName name, CancellationToken cancellationToken)
     {
         var definition = await GetDefinitionAsync(name, TriggerTypes, cancellationToken);
         if (definition is null)

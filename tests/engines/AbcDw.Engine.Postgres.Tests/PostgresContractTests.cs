@@ -15,6 +15,8 @@ public sealed class PostgresIndexCommandTests(PostgresFixture postgres) : IndexC
 
 public sealed class PostgresForeignKeyTests(PostgresFixture postgres) : ForeignKeyContractTests(postgres);
 
+public sealed class PostgresForeignKeyCascadeTests(PostgresFixture postgres) : ForeignKeyCascadeContractTests(postgres);
+
 public sealed class PostgresForeignKeyCommandTests(PostgresFixture postgres) : ForeignKeyCommandContractTests(postgres);
 
 public sealed class PostgresTriggerTests(PostgresFixture postgres) : TriggerContractTests(postgres);

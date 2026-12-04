@@ -15,6 +15,8 @@ public sealed class SqlServerIndexCommandTests(SqlServerFixture sqlServer) : Ind
 
 public sealed class SqlServerForeignKeyTests(SqlServerFixture sqlServer) : ForeignKeyContractTests(sqlServer);
 
+public sealed class SqlServerForeignKeyCascadeTests(SqlServerFixture sqlServer) : ForeignKeyCascadeContractTests(sqlServer);
+
 public sealed class SqlServerForeignKeyCommandTests(SqlServerFixture sqlServer) : ForeignKeyCommandContractTests(sqlServer);
 
 public sealed class SqlServerTriggerTests(SqlServerFixture sqlServer) : TriggerContractTests(sqlServer);
