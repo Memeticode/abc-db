@@ -39,4 +39,6 @@ public sealed class PostgresOpenBatchTests(PostgresFixture postgres) : OpenBatch
 
 public sealed class PostgresDialectTests(PostgresFixture postgres) : DialectContractTests(postgres);
 
+public sealed class PostgresContextTests(PostgresFixture postgres) : ContextContractTests(postgres);
+
 public sealed class PostgresReferenceDataTests(PostgresFixture postgres) : ReferenceDataContractTests(postgres);

@@ -18,9 +18,33 @@ public abstract partial class SqlDbController : ISqlDbController
     /// <summary>The engine's name as it appears in messages, for example <c>PostgreSQL</c>.</summary>
     protected abstract string EngineName { get; }
 
-    public Task ExecuteAsync(ISqlCommand command, CancellationToken cancellationToken = default) => command switch
+    /// <summary>
+    /// The context of the operation the current call is part of, if it was given one. A
+    /// connection opened to change the database is told about it.
+    /// </summary>
+    private readonly AsyncLocal<SqlContext?> _context = new();
+
+    public async Task ExecuteAsync(
+        ISqlCommand command, SqlContext? context = null, CancellationToken cancellationToken = default)
     {
-        null => throw new ArgumentNullException(nameof(command)),
+        ArgumentNullException.ThrowIfNull(command);
+
+        // Set in this method's own async flow, so it is gone again when the method returns.
+        _context.Value = context;
+        await RunCommandAsync(command, cancellationToken);
+    }
+
+    public async Task<TResult> QueryAsync<TResult>(
+        ISqlQuery<TResult> query, SqlContext? context = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        _context.Value = context;
+        return await AnswerAsync(query, cancellationToken);
+    }
+
+    /// <summary>Runs the code that handles a command.</summary>
+    private Task RunCommandAsync(ISqlCommand command, CancellationToken cancellationToken) => command switch
+    {
         CreateSchemaCommand c => RunAsync(CreateSchemaSql(c.Schema), cancellationToken),
         CreateTableCommand c => CreateTableAsync(c.Table, cancellationToken),
         AlterTableCommand c => AlterTableAsync(c, cancellationToken),
@@ -43,12 +67,11 @@ public abstract partial class SqlDbController : ISqlDbController
             $"The {EngineName} engine does not support the command '{command.GetType().Name}'."),
     };
 
-    public async Task<TResult> QueryAsync<TResult>(
-        ISqlQuery<TResult> query, CancellationToken cancellationToken = default)
+    /// <summary>Runs the code that answers a query.</summary>
+    private async Task<TResult> AnswerAsync<TResult>(ISqlQuery<TResult> query, CancellationToken cancellationToken)
     {
         object? result = query switch
         {
-            null => throw new ArgumentNullException(nameof(query)),
             SchemaExistsQuery q => await SchemaExistsAsync(q.Schema, cancellationToken),
             ObjectExistsQuery q => await ObjectExistsAsync(q.Name, q.Kind, cancellationToken),
             GetTableQuery q => await GetTableAsync(q.Name, cancellationToken),
@@ -104,6 +127,10 @@ public abstract partial class SqlDbController : ISqlDbController
         public string Quote(SqlColumnName name) => controller.Quote(name);
 
         public string CurrentTimestamp => controller.CurrentTimestampSql;
+
+        public string ContextUser => controller.ContextUserSql;
+
+        public string ContextComment => controller.ContextCommentSql;
     }
 
     /// <summary>The name as it appears in messages.</summary>
@@ -112,7 +139,51 @@ public abstract partial class SqlDbController : ISqlDbController
     // Database access
 
     /// <summary>Opens a new connection to the database. The caller disposes it.</summary>
+    /// <remarks>
+    /// A connection that is used again later must not remember the context it was told about:
+    /// the engine makes sure a connection it hands out starts with none.
+    /// </remarks>
     protected abstract Task<DbConnection> OpenConnectionAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Opens a new connection for changing the database and tells it about the context of the
+    /// current operation, so that triggers can read it. The caller disposes it.
+    /// </summary>
+    private Task<DbConnection> OpenChangeConnectionAsync(CancellationToken cancellationToken) =>
+        OpenChangeConnectionAsync(_context.Value, cancellationToken);
+
+    private async Task<DbConnection> OpenChangeConnectionAsync(SqlContext? context, CancellationToken cancellationToken)
+    {
+        var connection = await OpenConnectionAsync(cancellationToken);
+        if (context is null || context.IsEmpty)
+        {
+            return connection;
+        }
+
+        try
+        {
+            await SetContextAsync(connection, context, cancellationToken);
+            return connection;
+        }
+        catch
+        {
+            await connection.DisposeAsync();
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Tells a connection about a context, for as long as the connection is in use, so that
+    /// <see cref="ContextUserSql"/> and <see cref="ContextCommentSql"/> read it back.
+    /// </summary>
+    protected abstract Task SetContextAsync(
+        DbConnection connection, SqlContext context, CancellationToken cancellationToken);
+
+    /// <summary>The expression for the user of the context the connection was told about, or null.</summary>
+    protected abstract string ContextUserSql { get; }
+
+    /// <summary>The expression for the comment of the context the connection was told about, or null.</summary>
+    protected abstract string ContextCommentSql { get; }
 
     /// <summary>A value waiting to be attached to a command as a typed parameter.</summary>
     /// <param name="Name">The parameter's name, without a prefix.</param>
@@ -151,7 +222,7 @@ public abstract partial class SqlDbController : ISqlDbController
             return;
         }
 
-        await using var connection = await OpenConnectionAsync(cancellationToken);
+        await using var connection = await OpenChangeConnectionAsync(cancellationToken);
         await using var command = CreateCommand(connection, null, sql);
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
@@ -173,7 +244,7 @@ public abstract partial class SqlDbController : ISqlDbController
             return;
         }
 
-        await using var connection = await OpenConnectionAsync(cancellationToken);
+        await using var connection = await OpenChangeConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
         foreach (var sql in statements)
         {

@@ -56,6 +56,35 @@ public sealed partial class SqlServerSqlDbController : SqlDbController
         }
     }
 
+    // The context is kept in two values of the session's context, which SQL Server clears
+    // when a connection is taken from the pool again.
+    private const string ContextUserKey = "abcdw_context_user";
+    private const string ContextCommentKey = "abcdw_context_comment";
+
+    protected override async Task SetContextAsync(
+        DbConnection connection, SqlContext context, CancellationToken cancellationToken)
+    {
+        await using var command = new SqlCommand(
+            $"EXEC sys.sp_set_session_context @key = N'{ContextUserKey}', @value = @user;\n" +
+            $"EXEC sys.sp_set_session_context @key = N'{ContextCommentKey}', @value = @comment;",
+            (SqlConnection)connection);
+        command.Parameters.Add(new SqlParameter("@user", SqlDbType.NVarChar, SqlContext.MaxUserLength)
+        {
+            Value = (object?)context.User ?? DBNull.Value,
+        });
+        command.Parameters.Add(new SqlParameter("@comment", SqlDbType.NVarChar, SqlContext.MaxCommentLength)
+        {
+            Value = (object?)context.Comment ?? DBNull.Value,
+        });
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    protected override string ContextUserSql =>
+        $"CAST(SESSION_CONTEXT(N'{ContextUserKey}') AS nvarchar({SqlContext.MaxUserLength}))";
+
+    protected override string ContextCommentSql =>
+        $"CAST(SESSION_CONTEXT(N'{ContextCommentKey}') AS nvarchar({SqlContext.MaxCommentLength}))";
+
     protected override DbParameter CreateParameter(SqlParameterValue value) =>
         new SqlParameter($"@{value.Name}", DbType(value.Kind)) { Value = value.Value };
 

@@ -27,4 +27,16 @@ public interface ISqlDialect
     /// The expression for the moment it is evaluated, as a <see cref="SqlDataKind.DateTimeOffset"/> value.
     /// </summary>
     string CurrentTimestamp { get; }
+
+    /// <summary>
+    /// The expression for the <see cref="SqlContext.User"/> of the command that is running, as
+    /// a <see cref="SqlDataKind.String"/> value. Null when the command was given none.
+    /// </summary>
+    string ContextUser { get; }
+
+    /// <summary>
+    /// The expression for the <see cref="SqlContext.Comment"/> of the command that is running,
+    /// as a <see cref="SqlDataKind.String"/> value. Null when the command was given none.
+    /// </summary>
+    string ContextComment { get; }
 }

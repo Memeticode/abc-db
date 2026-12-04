@@ -11,6 +11,7 @@ namespace AbcDw;
 /// <see cref="BatchCommand"/> instead.
 /// </para>
 /// <para>
+/// The batch has the one <see cref="SqlContext"/> it was started with, for all of its commands.
 /// Every command and query sees the changes of the commands before it. Disposing the batch
 /// without committing undoes all of them. When a command or query fails, the batch is undone
 /// at once and cannot be used again, so the database is left as it was before the batch started.

@@ -42,10 +42,16 @@ public static class ReferenceDataAudit
     /// <summary>When the change was made.</summary>
     public static readonly SqlColumnName EventAtColumn = new("__audit_event_at");
 
-    /// <summary>Who made the change. Not filled in yet.</summary>
+    /// <summary>
+    /// Who made the change: the <see cref="SqlContext.User"/> given with the command that made
+    /// it. Null when the command was given none.
+    /// </summary>
     public static readonly SqlColumnName EventByColumn = new("__audit_event_by");
 
-    /// <summary>A comment on the change. Not filled in yet.</summary>
+    /// <summary>
+    /// Why the change was made: the <see cref="SqlContext.Comment"/> given with the command
+    /// that made it. Null when the command was given none.
+    /// </summary>
     public static readonly SqlColumnName EventCommentColumn = new("__audit_event_comment");
 
     /// <summary>A row was added whose key the reference never held before.</summary>

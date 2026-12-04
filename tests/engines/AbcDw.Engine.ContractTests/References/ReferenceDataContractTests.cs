@@ -328,6 +328,76 @@ public abstract class ReferenceDataContractTests(SqlEngineFixture engine) : SqlC
             () => References.GetRowHistoryAsync(Unique("ref"), [new SqlColumnValue(new("code"), "NO")]));
     }
 
+    [Fact]
+    public async Task ChangeRecordsWhoMadeItAndWhyFromTheContextOfItsCommand()
+    {
+        var countries = await CreateCountriesAsync();
+        var ada = new SqlContext { User = "ada@example.com", Comment = "Initial load" };
+        var grace = new SqlContext { User = "grace@example.com" };
+
+        await Controller.ExecuteAsync(new InsertRowsCommand(countries.Table, CodeAndLabel, [["NO", "Norge"]]), ada);
+        await Controller.ExecuteAsync(
+            new UpsertRowsCommand(countries.Table, CodeAndLabel, [["NO", "Norway"]]), grace);
+        await SetLabelAsync(countries, "NO", "Kingdom of Norway");
+        await Controller.ExecuteAsync(
+            new DeleteRowsCommand(countries.Table) { AllRows = true },
+            new SqlContext { Comment = "No longer needed" });
+
+        var history = await References.GetRowHistoryAsync(countries.Id, [new SqlColumnValue(new("code"), "NO")]);
+        Assert.Equal(
+            new object?[][]
+            {
+                new object?[] { "created", "ada@example.com", "Initial load" },
+                new object?[] { "updated", "grace@example.com", null },
+                // A command with no context says nothing, also right after one that had a context.
+                new object?[] { "updated", null, null },
+                new object?[] { "deleted", null, "No longer needed" },
+            },
+            history.Rows.Select(row => new[] { row[1], row[3], row[4] }).ToArray());
+    }
+
+    [Fact]
+    public async Task BatchRecordsItsOneContextForEveryChangeInIt()
+    {
+        var countries = await CreateCountriesAsync();
+        var ada = new SqlContext { User = "ada", Comment = "Quarterly review" };
+
+        await Controller.ExecuteAsync(
+            new BatchCommand(
+            [
+                new InsertRowsCommand(countries.Table, CodeAndLabel, [["NO", "Norge"], ["SE", "Sweden"]]),
+                new UpdateRowsCommand(countries.Table, [new SqlColumnValue(new("label"), "Norway")])
+                {
+                    Filters = [new SqlFilter(new("code"), SqlFilterOperator.Equal, "NO")],
+                },
+            ]),
+            ada);
+        await using (var batch = await Controller.BeginBatchAsync(new SqlContext { User = "grace" }))
+        {
+            await batch.ExecuteAsync(new DeleteRowsCommand(countries.Table)
+            {
+                Filters = [new SqlFilter(new("code"), SqlFilterOperator.Equal, "SE")],
+            });
+            await batch.CommitAsync();
+        }
+
+        var audit = await Controller.QueryAsync(new GetRowsQuery(countries.AuditTable, 10)
+        {
+            Columns = [new("__audit_event"), new("code"), new("__audit_event_by"), new("__audit_event_comment")],
+        });
+        Assert.Equal(
+            new object?[][]
+            {
+                new object?[] { "created", "NO", "ada", "Quarterly review" },
+                new object?[] { "updated", "NO", "ada", "Quarterly review" },
+                new object?[] { "created", "SE", "ada", "Quarterly review" },
+                new object?[] { "deleted", "SE", "grace", null },
+            },
+            // Rows added by one statement are numbered in no particular order, so the changes
+            // are compared row by row.
+            audit.Rows.Select(row => row.ToArray()).OrderBy(row => (string)row[1]!, StringComparer.Ordinal).ToArray());
+    }
+
     // Changing columns
 
     [Fact]

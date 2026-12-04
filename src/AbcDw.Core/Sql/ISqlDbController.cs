@@ -17,16 +17,26 @@ public interface ISqlDbController
     ISqlDialect Dialect { get; }
 
     /// <summary>Applies a change to the database.</summary>
+    /// <param name="command">The change to apply.</param>
+    /// <param name="context">Who is making the change and why, or null when that is not known.</param>
+    /// <param name="cancellationToken">Cancels the change.</param>
     /// <exception cref="System.NotSupportedException">The engine does not support this command.</exception>
-    Task ExecuteAsync(ISqlCommand command, CancellationToken cancellationToken = default);
+    Task ExecuteAsync(
+        ISqlCommand command, SqlContext? context = null, CancellationToken cancellationToken = default);
 
     /// <summary>Reads from the database without changing it.</summary>
+    /// <param name="query">What to read.</param>
+    /// <param name="context">Who is reading and why, or null when that is not known.</param>
+    /// <param name="cancellationToken">Cancels the read.</param>
     /// <exception cref="System.NotSupportedException">The engine does not support this query.</exception>
-    Task<TResult> QueryAsync<TResult>(ISqlQuery<TResult> query, CancellationToken cancellationToken = default);
+    Task<TResult> QueryAsync<TResult>(
+        ISqlQuery<TResult> query, SqlContext? context = null, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Starts a unit of work that commands and queries are run through one at a time. Nothing
     /// is kept until the batch is committed. The caller disposes it.
     /// </summary>
-    Task<ISqlBatch> BeginBatchAsync(CancellationToken cancellationToken = default);
+    /// <param name="context">Who is running the batch and why, for every command in it, or null when that is not known.</param>
+    /// <param name="cancellationToken">Cancels starting the batch.</param>
+    Task<ISqlBatch> BeginBatchAsync(SqlContext? context = null, CancellationToken cancellationToken = default);
 }

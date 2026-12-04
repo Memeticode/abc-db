@@ -30,9 +30,10 @@ public abstract partial class SqlDbController
     /// <summary>The transaction of the batch the current call is part of, or null outside a batch.</summary>
     protected DbTransaction? BatchTransaction => _session.Value?.Transaction;
 
-    public async Task<ISqlBatch> BeginBatchAsync(CancellationToken cancellationToken = default)
+    public async Task<ISqlBatch> BeginBatchAsync(
+        SqlContext? context = null, CancellationToken cancellationToken = default)
     {
-        var connection = await OpenConnectionAsync(cancellationToken);
+        var connection = await OpenChangeConnectionAsync(context, cancellationToken);
         try
         {
             var transaction = await connection.BeginTransactionAsync(cancellationToken);
@@ -54,7 +55,7 @@ public abstract partial class SqlDbController
         public async Task ExecuteAsync(ISqlCommand command, CancellationToken cancellationToken = default)
         {
             ArgumentNullException.ThrowIfNull(command);
-            await RunAsync(() => controller.ExecuteAsync(command, cancellationToken));
+            await RunAsync(() => controller.RunCommandAsync(command, cancellationToken));
         }
 
         public async Task<TResult> QueryAsync<TResult>(
@@ -67,7 +68,7 @@ public abstract partial class SqlDbController
             }
 
             TResult result = default!;
-            await RunAsync(async () => result = await controller.QueryAsync(query, cancellationToken));
+            await RunAsync(async () => result = await controller.AnswerAsync(query, cancellationToken));
             return result;
         }
 
@@ -164,7 +165,7 @@ public abstract partial class SqlDbController
             return await RunCommandsAsync(flat, open, cancellationToken);
         }
 
-        await using var connection = await OpenConnectionAsync(cancellationToken);
+        await using var connection = await OpenChangeConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
         var session = new Session(connection, transaction);
         _session.Value = session;
@@ -211,7 +212,7 @@ public abstract partial class SqlDbController
             var firstStatement = session.Statements.Count;
             try
             {
-                await ExecuteAsync(flat[i], cancellationToken);
+                await RunCommandAsync(flat[i], cancellationToken);
             }
             catch (Exception e) when (e is not OperationCanceledException)
             {

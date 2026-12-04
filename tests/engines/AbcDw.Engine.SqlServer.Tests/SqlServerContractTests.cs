@@ -39,4 +39,6 @@ public sealed class SqlServerOpenBatchTests(SqlServerFixture sqlServer) : OpenBa
 
 public sealed class SqlServerDialectTests(SqlServerFixture sqlServer) : DialectContractTests(sqlServer);
 
+public sealed class SqlServerContextTests(SqlServerFixture sqlServer) : ContextContractTests(sqlServer);
+
 public sealed class SqlServerReferenceDataTests(SqlServerFixture sqlServer) : ReferenceDataContractTests(sqlServer);

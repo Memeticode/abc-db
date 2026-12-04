@@ -310,7 +310,7 @@ public abstract partial class SqlDbController
             return;
         }
 
-        await using var connection = await OpenConnectionAsync(cancellationToken);
+        await using var connection = await OpenChangeConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
         CheckRowCount(await RunAllAsync(connection, transaction), expectedRowCount, verb, table);
         await transaction.CommitAsync(cancellationToken);

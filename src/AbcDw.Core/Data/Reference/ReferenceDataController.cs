@@ -7,9 +7,16 @@ namespace AbcDw;
 /// and the triggers between them, managed as one.
 /// </summary>
 /// <remarks>
+/// <para>
 /// Every change is one <see cref="BatchCommand"/>, so a reference is never left half made. The
 /// <c>Plan</c> methods return that batch without running it, for use with
 /// <see cref="PreviewBatchQuery"/> or as part of a larger batch.
+/// </para>
+/// <para>
+/// The rows of a reference are changed with the ordinary row commands. The
+/// <see cref="SqlContext"/> given with such a command is what the audit table records as who
+/// made the change and why.
+/// </para>
 /// </remarks>
 public sealed class ReferenceDataController(ISqlDbController sql)
 {
@@ -21,8 +28,9 @@ public sealed class ReferenceDataController(ISqlDbController sql)
     /// <summary>Creates the reference's table, audit table, and triggers.</summary>
     /// <exception cref="ArgumentException">The reference breaks a rule that <see cref="ReferenceData.Check"/> checks.</exception>
     /// <exception cref="SqlBatchException">The database refused a step, for example because the table already exists.</exception>
-    public Task CreateAsync(ReferenceData reference, CancellationToken cancellationToken = default) =>
-        sql.ExecuteAsync(PlanCreate(reference), cancellationToken);
+    public Task CreateAsync(
+        ReferenceData reference, SqlContext? context = null, CancellationToken cancellationToken = default) =>
+        sql.ExecuteAsync(PlanCreate(reference), context, cancellationToken);
 
     /// <summary>The commands that create the reference.</summary>
     public BatchCommand PlanCreate(ReferenceData reference)
@@ -71,6 +79,7 @@ public sealed class ReferenceDataController(ISqlDbController sql)
     /// <param name="id">The reference's ID.</param>
     /// <param name="addColumns">Columns to add, in order, after the existing ones. An added column always allows null.</param>
     /// <param name="dropColumns">Columns to drop. A key column cannot be dropped.</param>
+    /// <param name="context">Who is making the change and why, or null when that is not known.</param>
     /// <param name="cancellationToken">Cancels the change.</param>
     /// <exception cref="InvalidOperationException">The reference does not exist.</exception>
     /// <exception cref="ArgumentException">A key column is dropped, or an added column has a name kept for the audit table or is already there.</exception>
@@ -79,17 +88,20 @@ public sealed class ReferenceDataController(ISqlDbController sql)
         string id,
         IReadOnlyList<SqlColumn> addColumns,
         IReadOnlyList<SqlColumnName> dropColumns,
+        SqlContext? context = null,
         CancellationToken cancellationToken = default) =>
-        await sql.ExecuteAsync(await PlanAlterAsync(id, addColumns, dropColumns, cancellationToken), cancellationToken);
+        await sql.ExecuteAsync(
+            await PlanAlterAsync(id, addColumns, dropColumns, context, cancellationToken), context, cancellationToken);
 
     /// <summary>The commands that add columns to and drop columns from the reference as it is now.</summary>
     public async Task<BatchCommand> PlanAlterAsync(
         string id,
         IReadOnlyList<SqlColumn> addColumns,
         IReadOnlyList<SqlColumnName> dropColumns,
+        SqlContext? context = null,
         CancellationToken cancellationToken = default)
     {
-        var current = await GetAsync(id, cancellationToken)
+        var current = await GetAsync(id, context, cancellationToken)
             ?? throw new InvalidOperationException($"Reference '{id}' does not exist.");
 
         var dropped = dropColumns.ToHashSet();
@@ -118,8 +130,8 @@ public sealed class ReferenceDataController(ISqlDbController sql)
     /// Drops the reference's table and its audit table, with everything they hold. Does nothing
     /// when the reference does not exist. Fails while a foreign key of another table refers to it.
     /// </summary>
-    public Task DropAsync(string id, CancellationToken cancellationToken = default) =>
-        sql.ExecuteAsync(PlanDrop(id), cancellationToken);
+    public Task DropAsync(string id, SqlContext? context = null, CancellationToken cancellationToken = default) =>
+        sql.ExecuteAsync(PlanDrop(id), context, cancellationToken);
 
     /// <summary>The commands that drop the reference.</summary>
     public BatchCommand PlanDrop(string id)
@@ -136,19 +148,21 @@ public sealed class ReferenceDataController(ISqlDbController sql)
     // Reading
 
     /// <summary>Reads a reference as it is in the database, or null when it does not exist.</summary>
-    public async Task<ReferenceData?> GetAsync(string id, CancellationToken cancellationToken = default)
+    public async Task<ReferenceData?> GetAsync(
+        string id, SqlContext? context = null, CancellationToken cancellationToken = default)
     {
         ReferenceData.CheckId(id);
-        var table = await sql.QueryAsync(new GetTableQuery(ReferenceData.TableOf(id)), cancellationToken);
+        var table = await sql.QueryAsync(new GetTableQuery(ReferenceData.TableOf(id)), context, cancellationToken);
         return table is null
             ? null
             : new ReferenceData { Id = id, Columns = table.Columns, KeyColumns = table.KeyColumns };
     }
 
     /// <summary>The IDs of the references in the database, in order.</summary>
-    public async Task<IReadOnlyList<string>> ListAsync(CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<string>> ListAsync(
+        SqlContext? context = null, CancellationToken cancellationToken = default)
     {
-        var tables = await sql.QueryAsync(new GetTablesQuery(ReferenceData.Schema), cancellationToken);
+        var tables = await sql.QueryAsync(new GetTablesQuery(ReferenceData.Schema), context, cancellationToken);
         return tables
             .Where(table => !ReferenceData.IsAuditTable(table))
             .Select(table => table.Name)
@@ -163,6 +177,7 @@ public sealed class ReferenceDataController(ISqlDbController sql)
     /// <param name="key">A value for each key column of the reference.</param>
     /// <param name="limit">The most changes to return, from 1 to <see cref="GetRowsQuery.MaxLimit"/>.</param>
     /// <param name="offset">How many changes to skip before the first one returned.</param>
+    /// <param name="context">Who is reading and why, or null when that is not known.</param>
     /// <param name="cancellationToken">Cancels the read.</param>
     /// <exception cref="InvalidOperationException">The reference does not exist.</exception>
     /// <exception cref="ArgumentException">The key does not give exactly one value for each key column.</exception>
@@ -171,9 +186,10 @@ public sealed class ReferenceDataController(ISqlDbController sql)
         IReadOnlyList<SqlColumnValue> key,
         int limit = GetRowsQuery.MaxLimit,
         int offset = 0,
+        SqlContext? context = null,
         CancellationToken cancellationToken = default)
     {
-        var reference = await GetAsync(id, cancellationToken)
+        var reference = await GetAsync(id, context, cancellationToken)
             ?? throw new InvalidOperationException($"Reference '{id}' does not exist.");
 
         var given = key.Select(value => value.Column).ToList();
@@ -192,6 +208,7 @@ public sealed class ReferenceDataController(ISqlDbController sql)
                     .ToArray(),
                 Sorts = [new SqlSort(ReferenceDataAudit.EventIdColumn)],
             },
+            context,
             cancellationToken);
     }
 
@@ -219,8 +236,9 @@ public sealed class ReferenceDataController(ISqlDbController sql)
         // Adds one audit row for each row of a set of changed rows.
         string Record(string change, string rows, string where = "") =>
             $"INSERT INTO {audit} ({dialect.Quote(ReferenceDataAudit.EventColumn)}, " +
-            $"{dialect.Quote(ReferenceDataAudit.EventAtColumn)}, {string.Join(", ", columns)})\n" +
-            $"SELECT {change}, {dialect.CurrentTimestamp}, " +
+            $"{dialect.Quote(ReferenceDataAudit.EventAtColumn)}, {dialect.Quote(ReferenceDataAudit.EventByColumn)}, " +
+            $"{dialect.Quote(ReferenceDataAudit.EventCommentColumn)}, {string.Join(", ", columns)})\n" +
+            $"SELECT {change}, {dialect.CurrentTimestamp}, {dialect.ContextUser}, {dialect.ContextComment}, " +
             $"{string.Join(", ", columns.Select(column => $"{rows}.{column}"))}\n" +
             $"FROM {(rows == "i" ? "inserted" : "deleted")} AS {rows}{where};";
 
