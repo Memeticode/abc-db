@@ -11,7 +11,13 @@ public sealed class PostgresTableTests(PostgresFixture postgres) : TableContract
 
 public sealed class PostgresIndexTests(PostgresFixture postgres) : IndexContractTests(postgres);
 
+public sealed class PostgresIndexCommandTests(PostgresFixture postgres) : IndexCommandContractTests(postgres);
+
 public sealed class PostgresForeignKeyTests(PostgresFixture postgres) : ForeignKeyContractTests(postgres);
+
+public sealed class PostgresForeignKeyCommandTests(PostgresFixture postgres) : ForeignKeyCommandContractTests(postgres);
+
+public sealed class PostgresTriggerTests(PostgresFixture postgres) : TriggerContractTests(postgres);
 
 public sealed class PostgresViewTests(PostgresFixture postgres) : ViewContractTests(postgres);
 

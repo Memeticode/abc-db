@@ -70,6 +70,16 @@ public sealed class SqlServerFixture : SqlEngineFixture
         }
     }
 
+    public override async Task SetColumnAsync(SqlObjectName table, string column, string value)
+    {
+        await using var connection = new SqlConnection(_container.GetConnectionString());
+        await connection.OpenAsync();
+        await using var command = new SqlCommand(
+            $"UPDATE [{table.Schema}].[{table.Name}] SET [{column}] = @value", connection);
+        command.Parameters.AddWithValue("@value", value);
+        await command.ExecuteNonQueryAsync();
+    }
+
     public override Task DeleteRowsAsync(SqlObjectName table) =>
         ExecuteAsync($"DELETE FROM [{table.Schema}].[{table.Name}]");
 

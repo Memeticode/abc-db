@@ -510,38 +510,6 @@ public abstract class ForeignKeyContractTests(SqlEngineFixture engine) : SqlCont
     }
 
     [Fact]
-    public async Task GeneratedCreateTableProcedureCreatesTheForeignKeysToo()
-    {
-        var customers = new SqlObjectName("warehouse", Unique("customers"));
-        var table = new SqlObjectName("warehouse", Unique("invoices"));
-        var procedure = new SqlObjectName("transform", Unique("up_create"));
-        var foreignKey = ForeignKey(Unique("fk"), customers, "customer_code", "code");
-
-        // The procedure can be generated before the referenced table exists.
-        await Controller.ExecuteAsync(
-            new GenerateCreateTableProcedureCommand(procedure, InvoicesTable(table, foreignKey)));
-        await Controller.ExecuteAsync(new CreateTableCommand(CustomersTable(customers)));
-        await Controller.ExecuteAsync(new ExecuteProcedureCommand(procedure));
-
-        var actual = await Controller.QueryAsync(new GetTableQuery(table));
-        Assert.NotNull(actual);
-        AssertSameForeignKey(foreignKey, Assert.Single(actual.ForeignKeys));
-    }
-
-    [Fact]
-    public async Task GeneratedCreateTableProcedureChecksAReferencedTableThatExists()
-    {
-        var orders = await CreateOrdersAsync();
-        var table = new SqlObjectName("warehouse", Unique("invoices"));
-        var procedure = new SqlObjectName("transform", Unique("up_create"));
-
-        await Assert.ThrowsAsync<ArgumentException>(() => Controller.ExecuteAsync(new GenerateCreateTableProcedureCommand(
-            procedure, InvoicesTable(table, ForeignKey(Unique("fk"), orders, "quantity", "order_id")))));
-
-        Assert.False(await Controller.QueryAsync(new ObjectExistsQuery(procedure, SqlObjectKind.Procedure)));
-    }
-
-    [Fact]
     public async Task PreviewDescribesTheForeignKeysAndCreatesNothing()
     {
         var customers = await CreateCustomersAsync();

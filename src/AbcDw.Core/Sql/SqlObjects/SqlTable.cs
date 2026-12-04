@@ -15,13 +15,13 @@ public sealed class SqlTable : SqlObject
     public IReadOnlyList<SqlColumnName> KeyColumns { get; init; } = [];
 
     /// <summary>
-    /// The table's secondary indexes. Read from the database, they come in name order, and
+    /// The table's secondary indexes. <see cref="CreateIndexCommand"/> adds one to an existing table. Read from the database, they come in name order, and
     /// indexes that <see cref="SqlIndex"/> cannot describe, such as filtered ones, are left out.
     /// </summary>
     public IReadOnlyList<SqlIndex> Indexes { get; init; } = [];
 
     /// <summary>
-    /// The table's foreign keys. Read from the database, they come in name order, and foreign
+    /// The table's foreign keys. <see cref="CreateForeignKeyCommand"/> adds one to an existing table. Read from the database, they come in name order, and foreign
     /// keys that <see cref="SqlForeignKey"/> cannot describe, such as deferrable ones, are left out.
     /// </summary>
     public IReadOnlyList<SqlForeignKey> ForeignKeys { get; init; } = [];

@@ -8,7 +8,8 @@ namespace AbcDw;
 /// <remarks>
 /// The command fails with <see cref="InvalidOperationException"/> when the table does not exist,
 /// a column to add is already there, a column to drop is missing, or a column to drop is part
-/// of the table's key, one of its indexes, or one of its foreign keys. Use <see cref="SqlColumnDiff"/> to work out which columns to add and drop.
+/// of the table's key, one of its indexes, or one of its foreign keys. Drop the index or
+/// foreign key first, with <see cref="DropIndexCommand"/> or <see cref="DropForeignKeyCommand"/>. Use <see cref="SqlColumnDiff"/> to work out which columns to add and drop.
 /// </remarks>
 public sealed record AlterTableCommand(SqlObjectName Table) : ISqlCommand
 {

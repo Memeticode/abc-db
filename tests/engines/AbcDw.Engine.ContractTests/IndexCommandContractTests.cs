@@ -1,0 +1,217 @@
+using System.Data.Common;
+using Xunit;
+
+namespace AbcDw.Engine.ContractTests;
+
+/// <summary>Adding indexes to an existing table, dropping them, and reading one back.</summary>
+public abstract class IndexCommandContractTests(SqlEngineFixture engine) : SqlContractTests(engine)
+{
+    private static SqlIndex Index(string name, params string[] keyColumns) => new()
+    {
+        Name = name,
+        KeyColumns = keyColumns.Select(column => new SqlSort(new SqlColumnName(column))).ToArray(),
+    };
+
+    private async Task<SqlObjectName> CreateOrdersAsync()
+    {
+        var name = new SqlObjectName("warehouse", Unique("orders"));
+        await Controller.ExecuteAsync(new CreateTableCommand(OrdersTable(name)));
+        return name;
+    }
+
+    [Fact]
+    public async Task CreatedIndexReadsBackOnItsOwnAndWithItsTable()
+    {
+        var orders = await CreateOrdersAsync();
+        var index = new SqlIndex
+        {
+            Name = Unique("ix"),
+            KeyColumns = [new SqlSort(new("ordered_on"), Descending: true), new SqlSort(new("amount"))],
+            IncludedColumns = [new("customer")],
+        };
+
+        await Controller.ExecuteAsync(new CreateIndexCommand(orders, index));
+
+        var actual = await Controller.QueryAsync(new GetIndexQuery(orders, index.Name));
+        Assert.NotNull(actual);
+        Assert.Equal(index.Name, actual.Name);
+        Assert.Equal(index.KeyColumns, actual.KeyColumns);
+        Assert.Equal(index.IncludedColumns, actual.IncludedColumns);
+        Assert.False(actual.IsUnique);
+
+        var table = await Controller.QueryAsync(new GetTableQuery(orders));
+        Assert.NotNull(table);
+        Assert.Equal(index.Name, Assert.Single(table.Indexes).Name);
+    }
+
+    [Fact]
+    public async Task TextColumnThatAlreadyHoldsRowsCanBeIndexed()
+    {
+        var orders = await CreateOrdersAsync();
+        await Engine.InsertRowsAsync(orders, ["order_id", "customer"], [1L, "Ada"], [2L, null]);
+
+        await Controller.ExecuteAsync(new CreateIndexCommand(orders, Index(Unique("ix"), "customer")));
+
+        // The column is still a nullable text column and keeps its values.
+        var table = await Controller.QueryAsync(new GetTableQuery(orders));
+        Assert.NotNull(table);
+        Assert.Equal(SqlDataKind.String, table.Columns[1].DataKind);
+        Assert.True(table.Columns[1].IsNullable);
+        Assert.Equal(
+            new object?[][] { new object?[] { 1L, "Ada" }, new object?[] { 2L, null } },
+            await RowsAsync(orders, "order_id", "customer"));
+        await Engine.InsertRowsAsync(orders, ["order_id", "customer"], [3L, "Grace"]);
+    }
+
+    [Fact]
+    public async Task UniqueIndexIsRefusedWhenRowsAlreadyRepeatTheKey()
+    {
+        var orders = await CreateOrdersAsync();
+        await Engine.InsertRowsAsync(orders, ["order_id", "customer"], [1L, "Ada"], [2L, "Ada"]);
+        var index = new SqlIndex { Name = Unique("ux"), KeyColumns = [new SqlSort(new("customer"))], IsUnique = true };
+
+        await Assert.ThrowsAnyAsync<DbException>(() => Controller.ExecuteAsync(new CreateIndexCommand(orders, index)));
+
+        Assert.Null(await Controller.QueryAsync(new GetIndexQuery(orders, index.Name)));
+        // Nothing else about the table changed either: a third Ada is still accepted.
+        await Engine.InsertRowsAsync(orders, ["order_id", "customer"], [3L, "Ada"]);
+    }
+
+    [Fact]
+    public async Task UniqueIndexAddedLaterIsEnforced()
+    {
+        var orders = await CreateOrdersAsync();
+        await Engine.InsertRowsAsync(orders, ["order_id", "customer"], [1L, "Ada"]);
+        await Controller.ExecuteAsync(new CreateIndexCommand(
+            orders, new SqlIndex { Name = Unique("ux"), KeyColumns = [new SqlSort(new("customer"))], IsUnique = true }));
+
+        await Assert.ThrowsAnyAsync<DbException>(
+            () => Engine.InsertRowsAsync(orders, ["order_id", "customer"], [2L, "Ada"]));
+    }
+
+    [Fact]
+    public async Task IndexNameAlreadyOnTheTableIsRejected()
+    {
+        var orders = await CreateOrdersAsync();
+        var name = Unique("ix");
+        await Controller.ExecuteAsync(new CreateIndexCommand(orders, Index(name, "customer")));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Controller.ExecuteAsync(new CreateIndexCommand(orders, Index(name, "amount"))));
+
+        var actual = await Controller.QueryAsync(new GetIndexQuery(orders, name));
+        Assert.NotNull(actual);
+        Assert.Equal(new[] { new SqlSort(new("customer")) }, actual.KeyColumns);
+    }
+
+    [Fact]
+    public async Task IndexOnAMissingTableIsRejected()
+    {
+        var missing = new SqlObjectName("warehouse", Unique("missing"));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Controller.ExecuteAsync(new CreateIndexCommand(missing, Index(Unique("ix"), "customer"))));
+    }
+
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("order_id,order_id")]
+    [InlineData("")]
+    public async Task InvalidIndexIsRejected(string keyColumns)
+    {
+        var orders = await CreateOrdersAsync();
+        var index = Index(Unique("ix"), keyColumns.Split(',', StringSplitOptions.RemoveEmptyEntries));
+
+        await Assert.ThrowsAsync<ArgumentException>(() => Controller.ExecuteAsync(new CreateIndexCommand(orders, index)));
+
+        Assert.Null(await Controller.QueryAsync(new GetIndexQuery(orders, index.Name)));
+    }
+
+    [Fact]
+    public async Task DroppedIndexIsGoneAndDroppingAgainDoesNothing()
+    {
+        var orders = await CreateOrdersAsync();
+        var name = Unique("ix");
+        await Controller.ExecuteAsync(new CreateIndexCommand(orders, Index(name, "customer")));
+
+        await Controller.ExecuteAsync(new DropIndexCommand(orders, name));
+        await Controller.ExecuteAsync(new DropIndexCommand(orders, name));
+
+        Assert.Null(await Controller.QueryAsync(new GetIndexQuery(orders, name)));
+        var table = await Controller.QueryAsync(new GetTableQuery(orders));
+        Assert.NotNull(table);
+        Assert.Empty(table.Indexes);
+        Assert.Equal(4, table.Columns.Count);
+    }
+
+    [Fact]
+    public async Task DroppingAnIndexFromAMissingTableDoesNothing()
+    {
+        var missing = new SqlObjectName("warehouse", Unique("missing"));
+
+        await Controller.ExecuteAsync(new DropIndexCommand(missing, Unique("ix")));
+    }
+
+    [Fact]
+    public async Task DroppingAnIndexWithAnUnsafeNameIsRejected()
+    {
+        var orders = await CreateOrdersAsync();
+
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => Controller.ExecuteAsync(new DropIndexCommand(orders, "ix; DROP TABLE x")));
+    }
+
+    [Fact]
+    public async Task IndexedColumnCanBeDroppedOnceItsIndexIsDroppedInTheSameBatch()
+    {
+        var orders = await CreateOrdersAsync();
+        var name = Unique("ix");
+        await Controller.ExecuteAsync(new CreateIndexCommand(orders, Index(name, "customer")));
+
+        await Controller.ExecuteAsync(new BatchCommand(
+        [
+            new DropIndexCommand(orders, name),
+            new AlterTableCommand(orders) { DropColumns = [new("customer")] },
+        ]));
+
+        var table = await Controller.QueryAsync(new GetTableQuery(orders));
+        Assert.NotNull(table);
+        Assert.Equal(new[] { "order_id", "amount", "ordered_on" }, ColumnNames(table.Columns));
+    }
+
+    [Fact]
+    public async Task MissingIndexOrTableReadsBackAsNull()
+    {
+        var orders = await CreateOrdersAsync();
+        var missing = new SqlObjectName("warehouse", Unique("missing"));
+
+        Assert.Null(await Controller.QueryAsync(new GetIndexQuery(orders, "ix_missing")));
+        Assert.Null(await Controller.QueryAsync(new GetIndexQuery(missing, "ix_missing")));
+    }
+
+    [Fact]
+    public async Task PreviewDescribesCreatingAndDroppingAnIndexAndChangesNothing()
+    {
+        var orders = await CreateOrdersAsync();
+        var kept = Unique("ix_kept");
+        await Controller.ExecuteAsync(new CreateIndexCommand(orders, Index(kept, "amount")));
+        var added = new SqlIndex { Name = Unique("ux"), KeyColumns = [new SqlSort(new("customer"))], IsUnique = true };
+
+        var preview = await Controller.QueryAsync(new PreviewBatchQuery(
+        [
+            new CreateIndexCommand(orders, added),
+            new DropIndexCommand(orders, kept),
+        ]));
+
+        Assert.True(preview.WouldSucceed, preview.Failure?.Reason);
+        Assert.Equal(
+            $"Create unique index {added.Name} on table {orders.Schema}.{orders.Name}, ordered by customer",
+            preview.Steps[0].Description);
+        Assert.Equal(
+            $"Drop index {kept} from table {orders.Schema}.{orders.Name} if it exists",
+            preview.Steps[1].Description);
+        Assert.All(preview.Steps, step => Assert.NotEmpty(step.Statements));
+        Assert.Null(await Controller.QueryAsync(new GetIndexQuery(orders, added.Name)));
+        Assert.NotNull(await Controller.QueryAsync(new GetIndexQuery(orders, kept)));
+    }
+}

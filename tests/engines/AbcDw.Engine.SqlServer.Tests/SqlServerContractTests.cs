@@ -11,7 +11,13 @@ public sealed class SqlServerTableTests(SqlServerFixture sqlServer) : TableContr
 
 public sealed class SqlServerIndexTests(SqlServerFixture sqlServer) : IndexContractTests(sqlServer);
 
+public sealed class SqlServerIndexCommandTests(SqlServerFixture sqlServer) : IndexCommandContractTests(sqlServer);
+
 public sealed class SqlServerForeignKeyTests(SqlServerFixture sqlServer) : ForeignKeyContractTests(sqlServer);
+
+public sealed class SqlServerForeignKeyCommandTests(SqlServerFixture sqlServer) : ForeignKeyCommandContractTests(sqlServer);
+
+public sealed class SqlServerTriggerTests(SqlServerFixture sqlServer) : TriggerContractTests(sqlServer);
 
 public sealed class SqlServerViewTests(SqlServerFixture sqlServer) : ViewContractTests(sqlServer);
 

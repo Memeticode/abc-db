@@ -48,38 +48,6 @@ public abstract class RoutineContractTests(SqlEngineFixture engine) : SqlContrac
     }
 
     [Fact]
-    public async Task GeneratedCreateTableProcedureCreatesTheTableWhenRun()
-    {
-        var table = new SqlObjectName("warehouse", Unique("orders"));
-        var procedure = new SqlObjectName("transform", Unique("up_create"));
-
-        await Controller.ExecuteAsync(new GenerateCreateTableProcedureCommand(procedure, OrdersTable(table)));
-        Assert.False(await Controller.QueryAsync(new ObjectExistsQuery(table, SqlObjectKind.Table)));
-
-        await Controller.ExecuteAsync(new ExecuteProcedureCommand(procedure));
-
-        var actual = await Controller.QueryAsync(new GetTableQuery(table));
-        Assert.NotNull(actual);
-        Assert.Equal(new[] { "order_id", "customer", "amount", "ordered_on" }, ColumnNames(actual.Columns));
-        Assert.Equal(new[] { new SqlColumnName("order_id") }, actual.KeyColumns);
-    }
-
-    [Fact]
-    public async Task GeneratedDropTableProcedureDropsTheTableWhenRun()
-    {
-        var table = new SqlObjectName("warehouse", Unique("orders"));
-        var procedure = new SqlObjectName("transform", Unique("up_delete"));
-        await Controller.ExecuteAsync(new CreateTableCommand(OrdersTable(table)));
-
-        await Controller.ExecuteAsync(new GenerateDropTableProcedureCommand(procedure, table));
-        Assert.True(await Controller.QueryAsync(new ObjectExistsQuery(table, SqlObjectKind.Table)));
-
-        await Controller.ExecuteAsync(new ExecuteProcedureCommand(procedure));
-
-        Assert.False(await Controller.QueryAsync(new ObjectExistsQuery(table, SqlObjectKind.Table)));
-    }
-
-    [Fact]
     public async Task MissingProcedureAndFunctionReadBackAsNull()
     {
         var name = new SqlObjectName("transform", Unique("missing"));

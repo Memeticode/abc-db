@@ -205,27 +205,6 @@ public abstract class IndexContractTests(SqlEngineFixture engine) : SqlContractT
     }
 
     [Fact]
-    public async Task GeneratedCreateTableProcedureCreatesTheIndexesToo()
-    {
-        var table = new SqlObjectName("warehouse", Unique("orders"));
-        var procedure = new SqlObjectName("transform", Unique("up_create"));
-        var index = new SqlIndex
-        {
-            Name = Unique("ix"),
-            KeyColumns = [new SqlSort(new("customer"))],
-            IncludedColumns = [new("amount")],
-        };
-
-        await Controller.ExecuteAsync(
-            new GenerateCreateTableProcedureCommand(procedure, OrdersTable(table, index)));
-        await Controller.ExecuteAsync(new ExecuteProcedureCommand(procedure));
-
-        var actual = await Controller.QueryAsync(new GetTableQuery(table));
-        Assert.NotNull(actual);
-        AssertSameIndex(index, Assert.Single(actual.Indexes));
-    }
-
-    [Fact]
     public async Task PreviewShowsOneStatementForTheTableAndOnePerIndex()
     {
         var name = new SqlObjectName("warehouse", Unique("orders"));

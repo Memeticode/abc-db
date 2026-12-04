@@ -42,18 +42,19 @@ public sealed partial class SqlServerSqlDbController : ISqlDbController
             cancellationToken),
         CreateTableCommand c => CreateTableAsync(c.Table, cancellationToken),
         AlterTableCommand c => AlterTableAsync(c, cancellationToken),
+        CreateIndexCommand c => CreateIndexAsync(c, cancellationToken),
+        DropIndexCommand c => DropIndexAsync(c, cancellationToken),
+        CreateForeignKeyCommand c => CreateForeignKeyAsync(c, cancellationToken),
+        DropForeignKeyCommand c => DropForeignKeyAsync(c, cancellationToken),
         BatchCommand c => ExecuteBatchAsync(c, cancellationToken),
         CreateOrReplaceViewCommand c => RunAsync(
             $"CREATE OR ALTER VIEW {Quote(c.View.Name)}{BodyStart}{c.View.Definition}", cancellationToken),
         CreateOrReplaceProcedureCommand c => CreateOrReplaceProcedureAsync(
             c.Procedure.Name, c.Procedure.Parameters, c.Procedure.Definition, cancellationToken),
         CreateOrReplaceFunctionCommand c => CreateOrReplaceFunctionAsync(c.Function, cancellationToken),
+        CreateOrReplaceTriggerCommand c => CreateOrReplaceTriggerAsync(c.Trigger, cancellationToken),
         DropObjectCommand c => RunAsync($"DROP {KindKeyword(c.Kind)} IF EXISTS {Quote(c.Name)}", cancellationToken),
         ExecuteProcedureCommand c => RunAsync($"EXEC {Quote(c.Procedure)}", cancellationToken),
-        GenerateCreateTableProcedureCommand c => GenerateCreateTableProcedureAsync(
-            c.Procedure, c.Table, cancellationToken),
-        GenerateDropTableProcedureCommand c => CreateOrReplaceProcedureAsync(
-            c.Procedure, [], $"DROP TABLE IF EXISTS {Quote(c.Table)};", cancellationToken),
         _ => throw new NotSupportedException(
             $"The SQL Server engine does not support the command '{command.GetType().Name}'."),
     };
@@ -67,9 +68,15 @@ public sealed partial class SqlServerSqlDbController : ISqlDbController
             SchemaExistsQuery q => await SchemaExistsAsync(q.Schema, cancellationToken),
             ObjectExistsQuery q => await ObjectExistsAsync(q.Name, TypesOf(q.Kind), cancellationToken),
             GetTableQuery q => await GetTableAsync(q.Name, cancellationToken),
+            GetIndexQuery q => (await GetIndexesAsync(q.Table, cancellationToken))
+                .FirstOrDefault(index => index.Name == q.Index),
+            GetForeignKeyQuery q => (await GetForeignKeysAsync(q.Table, cancellationToken))
+                .FirstOrDefault(foreignKey => foreignKey.Name == q.ForeignKey),
+            GetReferencingForeignKeysQuery q => await GetReferencingForeignKeysAsync(q.Table, cancellationToken),
             GetViewQuery q => await GetViewAsync(q.Name, cancellationToken),
             GetProcedureQuery q => await GetProcedureAsync(q.Name, cancellationToken),
             GetFunctionQuery q => await GetFunctionAsync(q.Name, cancellationToken),
+            GetTriggerQuery q => await GetTriggerAsync(q.Name, cancellationToken),
             GetViewDependenciesQuery q => await GetViewDependenciesAsync(q.View, cancellationToken),
             GetRowsQuery q => await GetRowsAsync(q, cancellationToken),
             GetQueryColumnsQuery q => await GetQueryColumnsAsync(q.Sql, cancellationToken),
@@ -92,6 +99,7 @@ public sealed partial class SqlServerSqlDbController : ISqlDbController
         SqlObjectKind.View => "VIEW",
         SqlObjectKind.Procedure => "PROCEDURE",
         SqlObjectKind.Function => "FUNCTION",
+        SqlObjectKind.Trigger => "TRIGGER",
         _ => throw new NotSupportedException($"The SQL Server engine does not support object kind '{kind}'."),
     };
 
@@ -101,45 +109,29 @@ public sealed partial class SqlServerSqlDbController : ISqlDbController
         SqlObjectKind.View => ViewTypes,
         SqlObjectKind.Procedure => ProcedureTypes,
         SqlObjectKind.Function => FunctionTypes,
+        SqlObjectKind.Trigger => TriggerTypes,
         _ => throw new NotSupportedException($"The SQL Server engine does not support object kind '{kind}'."),
     };
 
     private async Task CreateTableAsync(SqlTable table, CancellationToken cancellationToken)
     {
         var statements = CreateTableStatements(table);
-        await CheckForeignKeysAsync(table, referencedTablesMustExist: true, cancellationToken);
+        await CheckForeignKeysAsync(table, cancellationToken);
         await RunInTransactionAsync(statements, cancellationToken);
     }
 
-    private async Task GenerateCreateTableProcedureAsync(
-        SqlObjectName procedure, SqlTable table, CancellationToken cancellationToken)
-    {
-        var statements = CreateTableStatements(table);
-        // The referenced tables may be created later, as long as they exist when the procedure runs.
-        await CheckForeignKeysAsync(table, referencedTablesMustExist: false, cancellationToken);
-        await CreateOrReplaceProcedureAsync(procedure, [], string.Join(";\n", statements) + ";", cancellationToken);
-    }
-
     /// <summary>Checks each foreign key of a table against the table it refers to.</summary>
-    private async Task CheckForeignKeysAsync(
-        SqlTable table, bool referencedTablesMustExist, CancellationToken cancellationToken)
+    private async Task CheckForeignKeysAsync(SqlTable table, CancellationToken cancellationToken)
     {
         foreach (var foreignKey in table.ForeignKeys)
         {
             var referenced = foreignKey.ReferencedTable == table.Name
                 ? table
-                : await GetTableAsync(foreignKey.ReferencedTable, cancellationToken);
-            if (referenced is not null)
-            {
-                SqlForeignKeyRules.CheckReference(table, foreignKey, referenced);
-            }
-            else if (referencedTablesMustExist)
-            {
-                throw new InvalidOperationException(
-                    $"Cannot create table {table.Name.Schema}.{table.Name.Name} because its foreign key " +
-                    $"'{foreignKey.Name}' refers to table {foreignKey.ReferencedTable.Schema}." +
-                    $"{foreignKey.ReferencedTable.Name}, which does not exist.");
-            }
+                : await GetTableAsync(foreignKey.ReferencedTable, cancellationToken)
+                    ?? throw new InvalidOperationException(
+                        $"Foreign key '{foreignKey.Name}' on {table.Name.Schema}.{table.Name.Name} refers to table " +
+                        $"{foreignKey.ReferencedTable.Schema}.{foreignKey.ReferencedTable.Name}, which does not exist.");
+            SqlForeignKeyRules.CheckReference(table, foreignKey, referenced);
         }
 
         await SqlForeignKeyRules.CheckCascadePathsAsync(table, name => GetTableAsync(name, cancellationToken));
@@ -179,16 +171,19 @@ public sealed partial class SqlServerSqlDbController : ISqlDbController
             parts.Add($"PRIMARY KEY ({string.Join(", ", table.KeyColumns.Select(Quote))})");
         }
 
-        parts.AddRange(table.ForeignKeys.Select(foreignKey =>
-            $"CONSTRAINT {Quote(foreignKey.Name)} FOREIGN KEY ({string.Join(", ", foreignKey.Columns.Select(Quote))}) " +
-            $"REFERENCES {Quote(foreignKey.ReferencedTable)} " +
-            $"({string.Join(", ", foreignKey.ReferencedColumns.Select(Quote))})" +
-            (foreignKey.OnDelete is SqlForeignKeyAction.Cascade ? " ON DELETE CASCADE" : "")));
+        parts.AddRange(table.ForeignKeys.Select(ForeignKeySql));
 
         var statements = new List<string> { $"CREATE TABLE {Quote(table.Name)} ({string.Join(", ", parts)})" };
         statements.AddRange(table.Indexes.Select(index => CreateIndexSql(table.Name, index)));
         return statements;
     }
+
+    /// <summary>The constraint clause for a foreign key, as used when creating or altering a table.</summary>
+    private static string ForeignKeySql(SqlForeignKey foreignKey) =>
+        $"CONSTRAINT {Quote(foreignKey.Name)} FOREIGN KEY ({string.Join(", ", foreignKey.Columns.Select(Quote))}) " +
+        $"REFERENCES {Quote(foreignKey.ReferencedTable)} " +
+        $"({string.Join(", ", foreignKey.ReferencedColumns.Select(Quote))})" +
+        (foreignKey.OnDelete is SqlForeignKeyAction.Cascade ? " ON DELETE CASCADE" : "");
 
     private static string CreateIndexSql(SqlObjectName table, SqlIndex index)
     {

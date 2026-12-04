@@ -10,22 +10,31 @@ public static class SqlCommandDescriptions
         CreateTableCommand c =>
             $"Create table {Name(c.Table.Name)} with columns {Columns(c.Table.Columns)}{Extras(c.Table)}",
         AlterTableCommand c => $"Alter table {Name(c.Table)}: {Changes(c)}",
+        CreateIndexCommand c =>
+            $"Create {(c.Index.IsUnique ? "unique " : "")}index {c.Index.Name} on table {Name(c.Table)}, ordered by " +
+            string.Join(", ", c.Index.KeyColumns.Select(key => key.Column.Name)),
+        DropIndexCommand c => $"Drop index {c.Index} from table {Name(c.Table)} if it exists",
+        CreateForeignKeyCommand c =>
+            $"Create foreign key {c.ForeignKey.Name} from table {Name(c.Table)} to table " +
+            Name(c.ForeignKey.ReferencedTable),
+        DropForeignKeyCommand c => $"Drop foreign key {c.ForeignKey} from table {Name(c.Table)} if it exists",
         CreateOrReplaceViewCommand c => $"Create or replace view {Name(c.View.Name)}",
         CreateOrReplaceProcedureCommand c => $"Create or replace procedure {Name(c.Procedure.Name)}",
         CreateOrReplaceFunctionCommand c => $"Create or replace function {Name(c.Function.Name)}",
+        CreateOrReplaceTriggerCommand c =>
+            $"Create or replace trigger {Name(c.Trigger.Name)}, which runs after each " +
+            $"{Events(c.Trigger.Events)} on table {Name(c.Trigger.Table)}",
         DropObjectCommand c => $"Drop {c.Kind.ToString().ToLowerInvariant()} {Name(c.Name)} if it exists",
         ExecuteProcedureCommand c => $"Run procedure {Name(c.Procedure)}",
-        GenerateCreateTableProcedureCommand c =>
-            $"Create or replace procedure {Name(c.Procedure)}, which creates table {Name(c.Table.Name)} " +
-            $"with columns {Columns(c.Table.Columns)}{Extras(c.Table)}",
-        GenerateDropTableProcedureCommand c =>
-            $"Create or replace procedure {Name(c.Procedure)}, which drops table {Name(c.Table)}",
         BatchCommand c => $"Run {c.Flatten().Count} commands as one unit",
         null => throw new ArgumentNullException(nameof(command)),
         _ => command.GetType().Name,
     };
 
     private static string Name(SqlObjectName name) => $"{name.Schema}.{name.Name}";
+
+    private static string Events(SqlTriggerEvents events) => string.Join(
+        ", ", SqlTriggerRules.Split(events).Select(single => single.ToString().ToLowerInvariant()));
 
     private static string Columns(IEnumerable<SqlColumn> columns) =>
         string.Join(", ", columns.Select(column => column.Name.Name));

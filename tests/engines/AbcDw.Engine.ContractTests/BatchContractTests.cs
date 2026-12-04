@@ -267,12 +267,11 @@ public abstract class BatchContractTests(SqlEngineFixture engine) : SqlContractT
         SqlObjectName Staging,
         SqlObjectName InputView,
         SqlObjectName OutputTable,
-        SqlObjectName CreateProcedure,
         SqlObjectName LoadProcedure)
     {
         /// <summary>
         /// Builds the batch that moves the transformation to a new view definition: replace the
-        /// view, bring the output table in line, and regenerate the two procedures.
+        /// view, bring the output table in line, and rewrite the load procedure.
         /// </summary>
         public async Task<BatchCommand> UpdateToAsync(ISqlDbController controller, string select)
         {
@@ -289,9 +288,6 @@ public abstract class BatchContractTests(SqlEngineFixture engine) : SqlContractT
                     AddColumns = diff.Added,
                     DropColumns = diff.Removed.Select(column => column.Name).ToArray(),
                 },
-                new GenerateCreateTableProcedureCommand(
-                    CreateProcedure,
-                    new SqlTable { Name = OutputTable, Columns = desired, KeyColumns = table.KeyColumns }),
                 new CreateOrReplaceProcedureCommand(new SqlProcedure
                 {
                     Name = LoadProcedure,
@@ -312,7 +308,6 @@ public abstract class BatchContractTests(SqlEngineFixture engine) : SqlContractT
             Staging: new SqlObjectName("warehouse", $"staging_{id}"),
             InputView: new SqlObjectName("transform", $"v_input_{id}"),
             OutputTable: new SqlObjectName("warehouse", id),
-            CreateProcedure: new SqlObjectName("transform", $"up_create_{id}"),
             LoadProcedure: new SqlObjectName("transform", $"up_load_{id}"));
 
         await Controller.ExecuteAsync(new CreateTableCommand(OrdersTable(transformation.Staging)));
@@ -350,7 +345,7 @@ public abstract class BatchContractTests(SqlEngineFixture engine) : SqlContractT
         var preview = await Controller.QueryAsync(new PreviewBatchQuery(update.Commands));
 
         Assert.True(preview.WouldSucceed);
-        Assert.Equal(4, preview.Steps.Count);
+        Assert.Equal(3, preview.Steps.Count);
         Assert.Equal(
             $"Alter table {transformation.OutputTable.Schema}.{transformation.OutputTable.Name}: " +
             "add ordered_on, doubled; drop customer",
@@ -374,13 +369,6 @@ public abstract class BatchContractTests(SqlEngineFixture engine) : SqlContractT
                 new object?[] { 2L, 20.00m, new DateOnly(2026, 1, 6), 40.00m },
             },
             await RowsAsync(transformation.OutputTable, "order_id", "amount", "ordered_on", "doubled"));
-
-        // The regenerated create procedure builds the new shape from scratch.
-        await Controller.ExecuteAsync(new DropObjectCommand(transformation.OutputTable, SqlObjectKind.Table));
-        await Controller.ExecuteAsync(new ExecuteProcedureCommand(transformation.CreateProcedure));
-        var rebuilt = await Controller.QueryAsync(new GetTableQuery(transformation.OutputTable));
-        Assert.Equal(new[] { "order_id", "amount", "ordered_on", "doubled" }, ColumnNames(rebuilt!.Columns));
-        Assert.Equal(new[] { new SqlColumnName("order_id") }, rebuilt.KeyColumns);
     }
 
     [Fact]

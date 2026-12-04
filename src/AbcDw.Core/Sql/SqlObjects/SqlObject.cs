@@ -2,7 +2,7 @@
 
 namespace AbcDw;
 
-/// <summary>A table, view, procedure, or function in a SQL database.</summary>
+/// <summary>A table, view, procedure, function, or trigger in a SQL database.</summary>
 public abstract class SqlObject
 {
     public abstract SqlObjectKind Kind { get; }

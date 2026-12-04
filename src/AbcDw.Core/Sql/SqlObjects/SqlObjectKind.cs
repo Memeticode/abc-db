@@ -7,4 +7,5 @@ public enum SqlObjectKind
     View,
     Procedure,
     Function,
+    Trigger,
 }

@@ -23,6 +23,12 @@ public abstract class SqlEngineFixture : IAsyncLifetime
     public abstract Task InsertRowsAsync(
         SqlObjectName table, IReadOnlyList<string> columns, params object?[][] rows);
 
+    /// <summary>
+    /// Sets a text column to one value in every row of a table directly, in one statement,
+    /// without going through the controller.
+    /// </summary>
+    public abstract Task SetColumnAsync(SqlObjectName table, string column, string value);
+
     /// <summary>Deletes every row of a table directly, without going through the controller.</summary>
     public abstract Task DeleteRowsAsync(SqlObjectName table);
 
