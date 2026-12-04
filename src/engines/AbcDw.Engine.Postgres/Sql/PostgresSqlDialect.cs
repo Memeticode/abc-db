@@ -2,8 +2,11 @@ using System.Text.RegularExpressions;
 
 namespace AbcDw.Engine.Postgres;
 
-/// <summary>PostgreSQL rules for quoting identifiers and mapping data kinds to column types.</summary>
-internal static partial class PostgresSql
+/// <summary>
+/// The pieces of SQL text that are particular to PostgreSQL: how names are quoted, the
+/// expressions an engine-neutral definition needs, and how data kinds map to column types.
+/// </summary>
+internal sealed partial class PostgresSqlDialect : ISqlDialect
 {
     /// <summary>PostgreSQL silently truncates identifiers longer than this many bytes.</summary>
     public const int MaxIdentifierLength = 63;
@@ -15,7 +18,7 @@ internal static partial class PostgresSql
     /// <exception cref="ArgumentException">
     /// The identifier is missing, has unsafe characters, or is longer than PostgreSQL allows.
     /// </exception>
-    public static string Quote(string identifier)
+    public string Quote(string identifier)
     {
         if (string.IsNullOrEmpty(identifier) || !SafeIdentifier().IsMatch(identifier))
         {
@@ -34,9 +37,9 @@ internal static partial class PostgresSql
         return $"\"{identifier}\"";
     }
 
-    public static string Quote(SqlObjectName name) => $"{Quote(name.Schema)}.{Quote(name.Name)}";
+    public string Quote(SqlObjectName name) => $"{Quote(name.Schema)}.{Quote(name.Name)}";
 
-    public static string Quote(SqlColumnName name) => Quote(name.Name);
+    public string Quote(SqlColumnName name) => Quote(name.Name);
 
     /// <summary>The column type used when ABCDw creates a column of the given kind.</summary>
     public static string TypeName(SqlDataKind kind) => kind switch
@@ -95,4 +98,17 @@ internal static partial class PostgresSql
 
         return tag;
     }
+
+    // The context of a command is kept in two settings of the session.
+    internal const string ContextUserSetting = "abcdw.context_user";
+    internal const string ContextCommentSetting = "abcdw.context_comment";
+
+    // now() is the time the transaction started, so it would give every change in a
+    // transaction the same time.
+    public string CurrentTimestamp => "clock_timestamp()";
+
+    // A setting cannot hold null, so a context that says nothing is stored as empty text.
+    public string ContextUser => $"NULLIF(current_setting('{ContextUserSetting}', true), '')";
+
+    public string ContextComment => $"NULLIF(current_setting('{ContextCommentSetting}', true), '')";
 }

@@ -26,34 +26,23 @@ public sealed partial class PostgresSqlDbController : SqlDbController, IAsyncDis
 
     protected override string EngineName => "PostgreSQL";
 
-    protected override string Quote(string identifier) => PostgresSql.Quote(identifier);
-
-    // now() is the time the transaction started, so it would give every change in a
-    // transaction the same time.
-    protected override string CurrentTimestampSql => "clock_timestamp()";
+    public override ISqlDialect Dialect { get; } = new PostgresSqlDialect();
 
     protected override async Task<DbConnection> OpenConnectionAsync(CancellationToken cancellationToken) =>
         await _dataSource.OpenConnectionAsync(cancellationToken);
 
-    // The context is kept in two settings of the session. A setting cannot hold null, so
-    // nothing given is stored as empty text and read back as null.
-    private const string ContextUserSetting = "abcdw.context_user";
-    private const string ContextCommentSetting = "abcdw.context_comment";
-
+    // A setting cannot hold null, so nothing given is stored as empty text.
     protected override async Task SetContextAsync(
         DbConnection connection, SqlContext context, CancellationToken cancellationToken)
     {
         await using var command = new NpgsqlCommand(
-            $"SELECT set_config('{ContextUserSetting}', @user, false), set_config('{ContextCommentSetting}', @comment, false)",
+            $"SELECT set_config('{PostgresSqlDialect.ContextUserSetting}', @user, false), " +
+            $"set_config('{PostgresSqlDialect.ContextCommentSetting}', @comment, false)",
             (NpgsqlConnection)connection);
         command.Parameters.Add(new NpgsqlParameter("user", NpgsqlDbType.Text) { Value = context.User ?? "" });
         command.Parameters.Add(new NpgsqlParameter("comment", NpgsqlDbType.Text) { Value = context.Comment ?? "" });
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
-
-    protected override string ContextUserSql => $"NULLIF(current_setting('{ContextUserSetting}', true), '')";
-
-    protected override string ContextCommentSql => $"NULLIF(current_setting('{ContextCommentSetting}', true), '')";
 
     protected override DbParameter CreateParameter(SqlParameterValue value) =>
         new NpgsqlParameter(value.Name, DbType(value.Kind)) { Value = value.Value };

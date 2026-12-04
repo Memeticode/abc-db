@@ -1,4 +1,4 @@
-using static AbcDw.Engine.Postgres.PostgresSql;
+using static AbcDw.Engine.Postgres.PostgresSqlDialect;
 
 namespace AbcDw.Engine.Postgres;
 

@@ -1,4 +1,4 @@
-using static AbcDw.Engine.SqlServer.SqlServerSql;
+using static AbcDw.Engine.SqlServer.SqlServerSqlDialect;
 
 namespace AbcDw.Engine.SqlServer;
 
@@ -6,7 +6,7 @@ namespace AbcDw.Engine.SqlServer;
 public sealed partial class SqlServerSqlDbController
 {
     protected override SqlDataKind DataKindOf(string typeName, string owner) =>
-        SqlServerSql.DataKindOf(typeName, owner);
+        SqlServerSqlDialect.DataKindOf(typeName, owner);
 
     // SQL Server cannot index its unbounded text and binary types, so a column that is part of
     // a key, an index's key, or a foreign key gets the largest indexable size.

@@ -1,4 +1,4 @@
-using static AbcDw.Engine.Postgres.PostgresSql;
+using static AbcDw.Engine.Postgres.PostgresSqlDialect;
 
 namespace AbcDw.Engine.Postgres;
 
@@ -6,7 +6,7 @@ namespace AbcDw.Engine.Postgres;
 public sealed partial class PostgresSqlDbController
 {
     protected override SqlDataKind DataKindOf(string typeName, string owner) =>
-        PostgresSql.DataKindOf(typeName, owner);
+        PostgresSqlDialect.DataKindOf(typeName, owner);
 
     // An identity column never allows null. ALWAYS makes PostgreSQL refuse a value given for it.
     protected override string ColumnSql(SqlColumn column, bool isKey, bool isIndexed) =>

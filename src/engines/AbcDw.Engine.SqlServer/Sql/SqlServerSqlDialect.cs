@@ -2,8 +2,11 @@ using System.Text.RegularExpressions;
 
 namespace AbcDw.Engine.SqlServer;
 
-/// <summary>SQL Server rules for quoting identifiers and mapping data kinds to column types.</summary>
-internal static partial class SqlServerSql
+/// <summary>
+/// The pieces of SQL text that are particular to SQL Server: how names are quoted, the
+/// expressions an engine-neutral definition needs, and how data kinds map to column types.
+/// </summary>
+internal sealed partial class SqlServerSqlDialect : ISqlDialect
 {
     /// <summary>The longest identifier SQL Server allows, in characters.</summary>
     public const int MaxIdentifierLength = 128;
@@ -15,7 +18,7 @@ internal static partial class SqlServerSql
     /// <exception cref="ArgumentException">
     /// The identifier is missing, has unsafe characters, or is longer than SQL Server allows.
     /// </exception>
-    public static string Quote(string identifier)
+    public string Quote(string identifier)
     {
         if (string.IsNullOrEmpty(identifier) || !SafeIdentifier().IsMatch(identifier))
         {
@@ -34,9 +37,9 @@ internal static partial class SqlServerSql
         return $"[{identifier}]";
     }
 
-    public static string Quote(SqlObjectName name) => $"{Quote(name.Schema)}.{Quote(name.Name)}";
+    public string Quote(SqlObjectName name) => $"{Quote(name.Schema)}.{Quote(name.Name)}";
 
-    public static string Quote(SqlColumnName name) => Quote(name.Name);
+    public string Quote(SqlColumnName name) => Quote(name.Name);
 
     /// <summary>The column type used when ABCDw creates a column of the given kind.</summary>
     /// <param name="kind">The kind of value the column holds.</param>
@@ -88,4 +91,16 @@ internal static partial class SqlServerSql
         _ => throw new NotSupportedException(
             $"{owner} has SQL Server type '{typeName}', which has no matching data kind."),
     };
+
+    // The context of a command is kept in two values of the session's context.
+    internal const string ContextUserKey = "abcdw_context_user";
+    internal const string ContextCommentKey = "abcdw_context_comment";
+
+    public string CurrentTimestamp => "(SYSUTCDATETIME() AT TIME ZONE 'UTC')";
+
+    public string ContextUser =>
+        $"CAST(SESSION_CONTEXT(N'{ContextUserKey}') AS nvarchar({SqlContext.MaxUserLength}))";
+
+    public string ContextComment =>
+        $"CAST(SESSION_CONTEXT(N'{ContextCommentKey}') AS nvarchar({SqlContext.MaxCommentLength}))";
 }

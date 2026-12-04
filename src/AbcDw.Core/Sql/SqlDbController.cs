@@ -100,38 +100,14 @@ public abstract partial class SqlDbController : ISqlDbController
 
     // Names
 
-    /// <summary>Returns the identifier quoted for use in SQL, after checking that it is safe to use.</summary>
-    /// <exception cref="ArgumentException">
-    /// The identifier is missing, has unsafe characters, or is longer than the engine allows.
-    /// </exception>
-    protected abstract string Quote(string identifier);
+    /// <summary>The engine's quoting and expressions, which this class uses to build its own SQL.</summary>
+    public abstract ISqlDialect Dialect { get; }
 
-    protected string Quote(SqlObjectName name) => $"{Quote(name.Schema)}.{Quote(name.Name)}";
+    protected string Quote(string identifier) => Dialect.Quote(identifier);
 
-    protected string Quote(SqlColumnName name) => Quote(name.Name);
+    protected string Quote(SqlObjectName name) => Dialect.Quote(name);
 
-    /// <summary>
-    /// The expression for the moment it is evaluated, as a <see cref="SqlDataKind.DateTimeOffset"/> value.
-    /// </summary>
-    protected abstract string CurrentTimestampSql { get; }
-
-    public ISqlDialect Dialect => field ??= new EngineDialect(this);
-
-    /// <summary>Hands out the engine's own quoting and expressions to code outside the engine.</summary>
-    private sealed class EngineDialect(SqlDbController controller) : ISqlDialect
-    {
-        public string Quote(string identifier) => controller.Quote(identifier);
-
-        public string Quote(SqlObjectName name) => controller.Quote(name);
-
-        public string Quote(SqlColumnName name) => controller.Quote(name);
-
-        public string CurrentTimestamp => controller.CurrentTimestampSql;
-
-        public string ContextUser => controller.ContextUserSql;
-
-        public string ContextComment => controller.ContextCommentSql;
-    }
+    protected string Quote(SqlColumnName name) => Dialect.Quote(name);
 
     /// <summary>The name as it appears in messages.</summary>
     protected static string Label(SqlObjectName name) => $"{name.Schema}.{name.Name}";
@@ -174,16 +150,10 @@ public abstract partial class SqlDbController : ISqlDbController
 
     /// <summary>
     /// Tells a connection about a context, for as long as the connection is in use, so that
-    /// <see cref="ContextUserSql"/> and <see cref="ContextCommentSql"/> read it back.
+    /// <see cref="ISqlDialect.ContextUser"/> and <see cref="ISqlDialect.ContextComment"/> read it back.
     /// </summary>
     protected abstract Task SetContextAsync(
         DbConnection connection, SqlContext context, CancellationToken cancellationToken);
-
-    /// <summary>The expression for the user of the context the connection was told about, or null.</summary>
-    protected abstract string ContextUserSql { get; }
-
-    /// <summary>The expression for the comment of the context the connection was told about, or null.</summary>
-    protected abstract string ContextCommentSql { get; }
 
     /// <summary>A value waiting to be attached to a command as a typed parameter.</summary>
     /// <param name="Name">The parameter's name, without a prefix.</param>

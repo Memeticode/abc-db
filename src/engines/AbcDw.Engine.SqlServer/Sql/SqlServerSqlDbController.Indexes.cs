@@ -1,4 +1,4 @@
-using static AbcDw.Engine.SqlServer.SqlServerSql;
+using static AbcDw.Engine.SqlServer.SqlServerSqlDialect;
 
 namespace AbcDw.Engine.SqlServer;
 

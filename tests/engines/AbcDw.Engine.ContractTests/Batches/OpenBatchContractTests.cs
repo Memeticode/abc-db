@@ -212,16 +212,16 @@ public abstract class OpenBatchContractTests(SqlEngineFixture engine) : SqlContr
 
         // Reading and changing a table the batch has not touched goes ahead without waiting.
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        Assert.NotNull(await Controller.QueryAsync(new GetTableQuery(other), timeout.Token));
-        await Controller.ExecuteAsync(new CreateIndexCommand(other, Index()), timeout.Token);
-        await Controller.ExecuteAsync(new CreateForeignKeyCommand(other, ForeignKeyTo(otherTarget)), timeout.Token);
+        Assert.NotNull(await Controller.QueryAsync(new GetTableQuery(other), cancellationToken: timeout.Token));
+        await Controller.ExecuteAsync(new CreateIndexCommand(other, Index()), cancellationToken: timeout.Token);
+        await Controller.ExecuteAsync(new CreateForeignKeyCommand(other, ForeignKeyTo(otherTarget)), cancellationToken: timeout.Token);
         await Controller.ExecuteAsync(
-            new AlterTableCommand(other) { DropColumns = [new("customer")] }, timeout.Token);
+            new AlterTableCommand(other) { DropColumns = [new("customer")] }, cancellationToken: timeout.Token);
         var preview = await Controller.QueryAsync(
-            new PreviewBatchQuery([new CreateIndexCommand(other, Index())]), timeout.Token);
+            new PreviewBatchQuery([new CreateIndexCommand(other, Index())]), cancellationToken: timeout.Token);
         Assert.True(preview.WouldSucceed, preview.Failure?.Reason);
         Assert.Empty(
-            await Controller.QueryAsync(new GetReferencingForeignKeysQuery(other), timeout.Token));
+            await Controller.QueryAsync(new GetReferencingForeignKeysQuery(other), cancellationToken: timeout.Token));
 
         await batch.CommitAsync();
         Assert.True(await Controller.QueryAsync(new ObjectExistsQuery(mine, SqlObjectKind.Table)));
