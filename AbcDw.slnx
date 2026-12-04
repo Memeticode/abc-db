@@ -1,0 +1,17 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/AbcDw.Core/AbcDw.Core.csproj" />
+  </Folder>
+  <Folder Name="/src/engines/">
+    <Project Path="src/engines/AbcDw.Engine.Postgres/AbcDw.Engine.Postgres.csproj" />
+    <Project Path="src/engines/AbcDw.Engine.SqlServer/AbcDw.Engine.SqlServer.csproj" />
+  </Folder>
+  <Folder Name="/tests/engines/">
+    <Project Path="tests/engines/AbcDw.Engine.ContractTests/AbcDw.Engine.ContractTests.csproj" />
+    <Project Path="tests/engines/AbcDw.Engine.Postgres.Tests/AbcDw.Engine.Postgres.Tests.csproj" />
+    <Project Path="tests/engines/AbcDw.Engine.SqlServer.Tests/AbcDw.Engine.SqlServer.Tests.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/AbcDw.Core.Tests/AbcDw.Core.Tests.csproj" />
+  </Folder>
+</Solution>

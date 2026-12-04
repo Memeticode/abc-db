@@ -1,0 +1,98 @@
+using System.Text.RegularExpressions;
+
+namespace AbcDw.Engine.Postgres;
+
+/// <summary>PostgreSQL rules for quoting identifiers and mapping data kinds to column types.</summary>
+internal static partial class PostgresSql
+{
+    /// <summary>PostgreSQL silently truncates identifiers longer than this many bytes.</summary>
+    public const int MaxIdentifierLength = 63;
+
+    [GeneratedRegex(SqlIdentifier.Pattern)]
+    private static partial Regex SafeIdentifier();
+
+    /// <summary>Returns the identifier in double quotes, after checking that it is safe to use.</summary>
+    /// <exception cref="ArgumentException">
+    /// The identifier is missing, has unsafe characters, or is longer than PostgreSQL allows.
+    /// </exception>
+    public static string Quote(string identifier)
+    {
+        if (string.IsNullOrEmpty(identifier) || !SafeIdentifier().IsMatch(identifier))
+        {
+            throw new ArgumentException(
+                $"'{identifier}' is not a safe SQL identifier. It must start with a letter or underscore " +
+                "and contain only ASCII letters, digits, and underscores.");
+        }
+
+        if (identifier.Length > MaxIdentifierLength)
+        {
+            throw new ArgumentException(
+                $"'{identifier}' is {identifier.Length} characters long. PostgreSQL identifiers can be at most " +
+                $"{MaxIdentifierLength} characters; longer names are silently truncated.");
+        }
+
+        return $"\"{identifier}\"";
+    }
+
+    public static string Quote(SqlObjectName name) => $"{Quote(name.Schema)}.{Quote(name.Name)}";
+
+    public static string Quote(SqlColumnName name) => Quote(name.Name);
+
+    /// <summary>The column type used when ABCDw creates a column of the given kind.</summary>
+    public static string TypeName(SqlDataKind kind) => kind switch
+    {
+        SqlDataKind.Boolean => "boolean",
+        SqlDataKind.Int16 => "smallint",
+        SqlDataKind.Int32 => "integer",
+        SqlDataKind.Int64 => "bigint",
+        SqlDataKind.Float32 => "real",
+        SqlDataKind.Float64 => "double precision",
+        SqlDataKind.Decimal => "numeric",
+        SqlDataKind.String => "text",
+        SqlDataKind.Uuid => "uuid",
+        SqlDataKind.Binary => "bytea",
+        SqlDataKind.Date => "date",
+        SqlDataKind.Time => "time",
+        SqlDataKind.DateTime => "timestamp",
+        SqlDataKind.DateTimeOffset => "timestamptz",
+        SqlDataKind.JSON => "jsonb",
+        _ => throw new NotSupportedException($"PostgreSQL has no column type mapped for data kind '{kind}'."),
+    };
+
+    /// <summary>Maps a PostgreSQL type name from <c>pg_type.typname</c> to a data kind.</summary>
+    /// <param name="typeName">The type name as stored in the system catalog, for example <c>int4</c>.</param>
+    /// <param name="owner">What has this type, for the error message.</param>
+    /// <exception cref="NotSupportedException">No data kind represents the type.</exception>
+    public static SqlDataKind DataKindOf(string typeName, string owner) => typeName switch
+    {
+        "bool" => SqlDataKind.Boolean,
+        "int2" => SqlDataKind.Int16,
+        "int4" => SqlDataKind.Int32,
+        "int8" => SqlDataKind.Int64,
+        "float4" => SqlDataKind.Float32,
+        "float8" => SqlDataKind.Float64,
+        "numeric" => SqlDataKind.Decimal,
+        "text" or "varchar" or "bpchar" or "name" => SqlDataKind.String,
+        "uuid" => SqlDataKind.Uuid,
+        "bytea" => SqlDataKind.Binary,
+        "date" => SqlDataKind.Date,
+        "time" => SqlDataKind.Time,
+        "timestamp" => SqlDataKind.DateTime,
+        "timestamptz" => SqlDataKind.DateTimeOffset,
+        "json" or "jsonb" => SqlDataKind.JSON,
+        _ => throw new NotSupportedException(
+            $"{owner} has PostgreSQL type '{typeName}', which has no matching data kind."),
+    };
+
+    /// <summary>Returns a dollar-quote tag that does not occur in the given text.</summary>
+    public static string DollarTag(string text)
+    {
+        var tag = "$abcdw$";
+        for (var i = 1; text.Contains(tag, StringComparison.Ordinal); i++)
+        {
+            tag = $"$abcdw{i}$";
+        }
+
+        return tag;
+    }
+}
